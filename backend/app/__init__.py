@@ -1,0 +1,1 @@
+"""SafarAI backend application package."""

@@ -1,0 +1,192 @@
+# SafarAI — Implementation Log
+
+Track every feature added to the system. Update this file after each completed build step.
+
+| Status | Meaning |
+|--------|---------|
+| ✅ Done | Implemented and verified |
+| 🚧 In progress | Currently building |
+| ⏳ Pending | Not started yet |
+| ⏭️ Skipped | Deferred / out of scope |
+
+---
+
+## Phase 1 Features
+
+### Infra & Database
+| # | Feature | Status | Notes / Files |
+|---|---------|--------|---------------|
+| 1.1 | Repo scaffold (`.gitignore`, README, folder layout) | ✅ Done | Present: root README, `.gitignore`, backend/frontend layout. |
+| 1.2 | `docker-compose.yml` — Postgres 16 | ✅ Done | `docker-compose.yml`; `docker compose up -d` succeeds and `safarai-db` is healthy on host port 5433 (5432 is used by Windows PostgreSQL). |
+| 1.3 | DB schema (`cities`, `company_info`, `terminals`, `routes`, `trips`, `bookings`, `seats`) | ✅ Done | `backend/db/schema.sql`; verified seven application tables in the database (11 total including LangGraph checkpoint tables). |
+| 1.4 | Seed data — 16 cities, terminals, company policies | ✅ Done | `backend/scripts/seed.py`; verified 16 cities, 19 terminals, and 8 company info records in Postgres. |
+| 1.5 | Seed data — 26 city pairs (52 directed routes) | ✅ Done | `backend/scripts/seed.py`; verified 52 directed routes. |
+| 1.6 | Trip generation (next 7 days) + 40 seats/trip | ✅ Done | `backend/scripts/seed.py`; verified 1,764 trips from 2026-11-28 through 2026-12-04 and 70,560 seat rows (40 per trip). |
+
+### Backend Core
+| # | Feature | Status | Notes / Files |
+|---|---------|--------|---------------|
+| 2.1 | Config (`pydantic-settings`) + `.env.example` | ✅ Done | `backend/app/config.py`, `backend/.env.example`; loaded settings and connected with `DATABASE_URL` on port 5433. |
+| 2.2 | DB connection pool (`psycopg` pool) | ✅ Done | `backend/app/db.py`; fresh API startup and `/health` confirmed the pool can query Postgres. |
+| 2.3 | Domain errors + `/health` endpoint | ✅ Done | `/health` returned database up; domain/API errors are exercised through API tests. |
+| 2.4 | City normalisation + aliases + fuzzy match | ✅ Done | `backend/app/cities.py`; aliases and fuzzy matching pass `test_city_aliases_and_fuzzy`. |
+| 2.5 | Catalog service (routes, trips, terminals, destinations, seats) | ✅ Done | `backend/app/services/catalog.py`; catalog tests pass and live cities/routes/destinations/trips endpoints returned data. |
+| 2.6 | Company service (profile + policies) | ✅ Done | `backend/app/services/company.py`; company policy lookup covered by catalog/API tests. |
+| 2.7 | Booking service — atomic hold / release / confirm / cancel | ✅ Done | `backend/app/services/booking.py`; hold/confirm/release, expiry, validation, and concurrent seat acquisition pass backend tests. |
+| 2.8 | Receipt PDF generation (`reportlab` + QR) | ✅ Done | `backend/app/services/receipts.py`; booking API test downloads a generated PDF. |
+| 2.9 | Storage interface (`LocalStorage`) | ✅ Done | `backend/app/services/storage.py`; local receipt storage exercised through booking and PDF download flow. |
+| 2.10 | REST API — public, bookings, admin, receipts | ✅ Done | `backend/app/api/`; booking API flow and admin auth/API routes pass tests; public catalog endpoints passed local smoke checks. |
+| 2.11 | Internal expired-hold cleanup endpoint | ✅ Done | `backend/app/api/internal.py`; protected maintenance routes are present and token-gated. Expired-hold release is covered at service level. |
+| 2.12 | Booking confirmation email + retry outbox | ✅ Done | Transactional outbox and protected retry endpoint implemented and tested. Actual Brevo/SMTP delivery still requires valid sender and SMTP credentials. |
+
+### AI Agent
+| # | Feature | Status | Notes / Files |
+|---|---------|--------|---------------|
+| 3.1 | LLM factory (AI Studio Gemini, Vertex stub) | ✅ Done | `backend/app/agent/llm.py`; AI Studio factory configuration is unit-tested without network. Live Gemini calls require a valid API key. |
+| 3.2 | Agent tools wrapping service layer | ✅ Done | `backend/app/agent/tools.py`; service wrappers are implemented; trip tool delegation/limit has a unit test. |
+| 3.3 | System prompt (EN + Roman Urdu, single-company) | ✅ Done | `backend/app/agent/prompts.py`; prompt requirements and current payment guidance are tested. |
+| 3.4 | LangGraph StateGraph + confirmation `interrupt()` | 🚧 In progress | `backend/app/agent/graph.py` implements LangGraph and confirmation interrupts; confirmation classification is tested, but full model-driven conversation needs a valid Gemini key. |
+| 3.5 | Postgres checkpointer (session persistence) | 🚧 In progress | `backend/app/agent/runner.py`; Postgres checkpointer initializes and shuts down cleanly. Multi-turn persistence was not verified against a live model session. |
+| 3.6 | `run_turn` runner + retry / fallback | 🚧 In progress | `backend/app/agent/runner.py`; live model retry/fallback behavior was not exercised because no usable Gemini key is configured. |
+| 3.7 | `POST /api/chat` endpoint | ✅ Done | `backend/app/api/chat.py`; request/response behavior tested with a mocked agent so no external model call is made. |
+| 3.8 | Terminal chat CLI + tool CLI + smoke LLM | 🚧 In progress | Tool CLI and chat CLI startup/clean exit verified. `smoke_llm.py` requires a valid Gemini key and was not run against the provider. |
+
+### Frontend (Next.js)
+| # | Feature | Status | Notes / Files |
+|---|---------|--------|---------------|
+| 4.1 | App layout, Navbar, Tailwind theme | ✅ Done | Layout, navigation, and theme pass frontend lint, TypeScript, and production build. |
+| 4.2 | Home — SearchForm + popular routes | ✅ Done | Home search and popular routes render; local API returned city/route data; production route smoke returned HTTP 200. |
+| 4.3 | Search results — TripCards + filters | ✅ Done | Search page and filters pass frontend build; trips API returned seeded trip results. |
+| 4.4 | Trip page — SeatMap + hold + passenger form + countdown | ✅ Done | Seat map, hold/confirm, passenger validation, and countdown are implemented; booking and concurrency flows pass backend tests. |
+| 4.5 | Booking confirmation + receipt download | ✅ Done | Confirmation and receipt UI builds; backend booking test downloads the generated PDF. Checkout status names Stripe or Safepay correctly. |
+| 4.6 | Company info / policies page | ✅ Done | Company information/policies route passes production build and HTTP 200 smoke check. |
+| 4.7 | Admin page (stats + bookings table) | ✅ Done | Separate protected admin routes; login/session/logout, stats, bookings, and access control tested. Configure credentials in backend environment. |
+| 4.8 | Floating ChatWidget (quick replies + agent activity) | 🚧 In progress | `frontend/components/ChatWidget.tsx` builds and chat API contract is tested with a mocked agent. Live conversation requires a valid Gemini API key. |
+| 4.9 | `lib/api.ts`, `session.ts`, `format.ts` | ✅ Done | API client, session, and format modules compile and pass production build. |
+
+### Quality & Deploy Prep
+| # | Feature | Status | Notes / Files |
+|---|---------|--------|---------------|
+| 5.1 | pytest — catalog, booking, concurrency, API | ✅ Done | Full backend pytest suite: 33 passed, including catalog, booking, concurrency, payments, admin, chat contract, and internal auth. |
+| 5.2 | Backend Dockerfile (PORT env for Cloud Run) | 🚧 In progress | `backend/Dockerfile` honors `PORT` and Compose config validates; image build/container health remain unverified because Docker Engine is inaccessible. |
+| 5.3 | README (setup + Phase 2 plan) | ✅ Done | Root README includes setup and Phase 2 notes; backend/frontend checks pass. |
+
+---
+
+## Changelog
+
+### 2026-11-28 — Repository audit
+- Reconciled tracker statuses with the current source tree. Present code is marked in progress until runtime verification succeeds; absent frontend routes remain pending.
+- Initial verification was limited by the shell's Python alias and Docker permissions. Follow-up checks found a Windows PostgreSQL process colliding with Docker on port 5432; SafarAI now uses port 5433, and a fresh API process reports database up. Frontend lint/build issues found at audit were fixed in Step 11.
+- Section 12 step 11 was the first unbuilt group; its website routes are now implemented. Live booking acceptance remains unverified because the API database cannot be started here.
+
+### 2026-11-28 — Step 11: Website booking flow
+- Added home search and popular routes, searchable/filterable trip results, trip details with seat selection and polling, temporary seat holds, passenger confirmation, countdown, and booking receipt page.
+- Updated the shared layout and metadata, removed build-time Google Fonts fetching, and fixed the impure date initializer found by lint.
+- Files: `frontend/app/page.tsx`, `frontend/app/layout.tsx`, `frontend/app/globals.css`, `frontend/app/search/page.tsx`, `frontend/app/trips/[id]/page.tsx`, `frontend/app/booking/[code]/page.tsx`, `frontend/components/SearchForm.tsx`, `frontend/components/SearchResults.tsx`, `frontend/components/TripBooking.tsx`, `frontend/components/BookingDetails.tsx`, `frontend/lib/api.ts`.
+- Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Manual booking remains unverified; the pre-existing Uvicorn process on port 8000 still needs a restart to load the new database port.
+
+### 2026-11-28 — SafarAI database port conflict
+- Windows PostgreSQL and Docker both occupied host port 5432. Moved the Docker host mapping and app defaults to 5433, updated the local backend `.env` DB URLs, and changed the test DB bootstrap to derive its admin URL from settings.
+- Recreated the container without removing `pgdata`; verified the expected DB login, the seven application tables, and `/health` returning `status=ok, database=up` from a fresh API process on port 8001.
+- Files: `docker-compose.yml`, `backend/.env` (local/ignored), `backend/.env.example`, `backend/app/config.py`, `backend/tests/conftest.py`.
+
+### 2026-11-28 — Step 12: ChatWidget
+- Added the floating chat panel, persistent session ID, initial suggestions, typing state, confirmation quick replies, receipt download link, and collapsible tool activity details.
+- Files: `frontend/components/ChatWidget.tsx`, `frontend/app/layout.tsx`, `frontend/lib/session.ts`.
+- Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Live chat remains unverified because the configured Google API key is a placeholder.
+
+### 2026-11-28 — Seed local demo data
+- The database was empty, so ran `python -m scripts.seed` after moving SafarAI to host port 5433.
+- Verified 16 cities, 19 terminals, 8 company info rows, 52 directed routes, 1,764 trips across the next seven Pakistan-local dates, and 70,560 seats (40 per trip). API checks returned 16 cities, 52 routes, 10 Islamabad destinations, and 5 Islamabad-to-Lahore trips for 2026-11-29; frontend returned HTTP 200.
+- No application code changed in this seed step. The command is safe to rerun, but it truncates existing demo bookings and seed data.
+
+<!-- Append dated entries as features land. Example:
+### 2026-11-28 — Step 1
+- Added docker-compose + schema.sql
+-->
+
+
+### 2026-11-28 ? Step 13: Admin portal and customer polish
+- Added a separate admin sign-in and operations dashboard with booking search/status filters, route occupancy, stats, logout, and protected backend endpoints. Admin credentials are configured through environment variables; no default password is shipped.
+- Replaced the seat layout with an SVG coach diagram and accessible 2+aisle+2 interactive seats; hid the customer navigation and chat widget on admin routes. Added the company information/policies page.
+- Files: `backend/app/config.py`, `backend/app/security.py`, `backend/app/schemas.py`, `backend/app/api/admin.py`, `backend/scripts/hash_admin_password.py`, `backend/tests/test_admin_security.py`, `backend/.env.example`, `frontend/app/admin/page.tsx`, `frontend/app/admin/login/page.tsx`, `frontend/app/info/page.tsx`, `frontend/components/admin/AdminDashboard.tsx`, `frontend/components/admin/AdminLoginForm.tsx`, `frontend/components/SeatMap.tsx`, `frontend/components/Navbar.tsx`, `frontend/components/ChatWidget.tsx`, `frontend/app/layout.tsx`, `frontend/lib/api.ts`, `README.md`.
+- Verification: frontend lint, TypeScript check, production build, and backend pytest pass (`13 passed`). Live admin sign-in still requires environment configuration and an API restart.
+
+
+### 2026-11-28 ? Step 14: Real bus photography
+- Added a real Unsplash coach photograph to the customer home-page hero, with a dark overlay for legible text and a visible photographer/source credit.
+- Verification: frontend lint, TypeScript check, and production build pass. The photo is served from Unsplash at runtime and therefore requires browser internet access.
+
+
+### 2026-11-28 ? Step 15: Bus photo gallery
+- Added three additional real coach photographs in a responsive homepage gallery, each with a visible photographer credit and Unsplash source link.
+- Verification: frontend lint, TypeScript check, and production build pass. Photos are hosted by Unsplash and need browser internet access.
+
+
+### 2026-11-28 ? Step 16: Booking confirmation email
+- Booking form now requires a customer email. Booking creation and outbox insertion share the database transaction; confirmation emails include reference, route, departure, seats, fare, and ticket link. SMTP delivery is attempted immediately when configured and failures retry with backoff. A bearer-token-protected dispatcher supports scheduled retry. Internal maintenance routes are now protected by the same token.
+- Added an idempotent migration and setup docs. Applied the migration to the local development database. Existing agent/CLI booking calls can omit email, while customer web bookings require it.
+- Files: `backend/app/config.py`, `backend/app/schemas.py`, `backend/app/api/bookings.py`, `backend/app/api/internal.py`, `backend/app/services/booking.py`, `backend/app/services/email.py`, `backend/db/schema.sql`, `backend/db/migrations/0001_email_confirmations.sql`, `backend/scripts/migrate.py`, `backend/scripts/seed.py`, `backend/tests/conftest.py`, `backend/tests/test_booking.py`, `backend/tests/test_api.py`, `backend/.env.example`, `frontend/components/PassengerForm.tsx`, `frontend/components/TripBooking.tsx`, `frontend/components/BookingDetails.tsx`, `frontend/lib/api.ts`, `README.md`.
+- Verification: backend pytest passes (`13 passed`), frontend lint and production build pass. TypeScript completed during the production build. Live email delivery remains unverified because no SMTP credentials are configured.
+
+
+### 2026-11-28 ? Step 17: Brevo SMTP setup
+- Set Brevo as the default relay (`smtp-relay.brevo.com:587` with STARTTLS), require SMTP authentication, and documented use of the Brevo SMTP login/key and verified sender. Updated local ignored `backend/.env` with the relay host/port while leaving account credentials and sender blank.
+- Verification: Python compile check passes and backend pytest passes (`13 passed`). No email was sent because account credentials are not configured.
+
+
+### 2026-11-28 ? Step 18: Live admin booking notifications
+- Admin dashboard polls the authenticated bookings and stats endpoints every five seconds while visible. It refreshes the table and KPIs and shows an accessible in-dashboard alert for each newly observed booking without repeating notifications from the initial load.
+- Files: `frontend/components/admin/AdminDashboard.tsx`.
+- Verification: frontend lint and production build (including TypeScript) pass. Notifications require the admin dashboard to be open; delivery when the admin is away is not included.
+
+| 5.4 | Safepay hosted checkout + payment reconciliation | ✅ Done | Safepay hosted checkout and reconciliation implemented; signature/reconciliation paths tested. Live sandbox checkout and webhook delivery require merchant credentials and a public HTTPS endpoint. |
+
+### 2026-11-28 ? Step 19: Safepay hosted checkout
+- Added Safepay sandbox/production configuration, server-created hosted checkout sessions, payment ledger and idempotent signed webhook reconciliation. Only a verified webhook with matching PKR amount and `TRACKER_ENDED` state marks a booking paid. Customer booking details show the payment state and checkout action; the admin table reports online payment state and online revenue.
+- Applied migration `0002_safepay_payments.sql` to the local database. Checkout remains disabled until the Safepay merchant API key, secret key, and webhook signing secret are set locally; provider callbacks also require a public HTTPS endpoint. No live payment was attempted.
+- Verification: backend pytest `15 passed`; Python compile check, frontend lint, TypeScript check, and production build pass. `/health` on port 8000 reports database up. Sandbox checkout remains unverified without Safepay credentials.
+- Files: `backend/app/config.py`, `backend/app/services/payments.py`, `backend/app/api/payments.py`, `backend/app/api/bookings.py`, `backend/app/main.py`, `backend/app/services/booking.py`, `backend/db/schema.sql`, `backend/db/migrations/0002_safepay_payments.sql`, `backend/scripts/seed.py`, `backend/tests/conftest.py`, `backend/tests/test_booking.py`, `backend/tests/test_payments.py`, `backend/.env.example`, `frontend/lib/api.ts`, `frontend/components/BookingDetails.tsx`, `frontend/components/admin/AdminDashboard.tsx`, `README.md`.
+
+| 5.5 | Explicit simulated payment for demo | ✅ Done | Demo payment behavior and production guard tested; demo revenue is excluded from provider revenue. |
+
+### 2026-11-28 ? Step 20: Demo payment mode
+- Added a local demo-payment endpoint that records the chosen booking as paid with provider `demo`; customer UI clearly states no money was charged, and admin payment badges identify demo records. Demo revenue is excluded from provider-confirmed revenue.
+- Enabled `DEMO_PAYMENTS_ENABLED=true` and `SAFEPAY_ENV=sandbox` in the local ignored `backend/.env` so the feature is available after restarting the backend. No schema migration is needed.
+- Verification: backend pytest `17 passed`; Python compile check, frontend lint, TypeScript check, and production build pass. Production-mode guard is covered by test.
+- Files: `backend/app/config.py`, `backend/app/services/payments.py`, `backend/app/api/bookings.py`, `backend/app/services/booking.py`, `backend/tests/conftest.py`, `backend/tests/test_booking.py`, `backend/tests/test_payments.py`, `backend/.env.example`, `backend/.env` (local/ignored), `frontend/lib/api.ts`, `frontend/components/BookingDetails.tsx`, `frontend/components/admin/AdminDashboard.tsx`, `README.md`.
+
+| 5.6 | Stripe test-mode Checkout | ✅ Done | Stripe test checkout and signed webhook reconciliation implemented/tested. Live sandbox API and callback delivery require user keys and a public HTTPS endpoint. |
+
+### 2026-11-28 ? Step 21: Stripe test-mode payments
+- Added Stripe hosted Checkout Sessions in PKR, test-secret-only configuration, a signed webhook endpoint for `checkout.session.completed`, and amount/currency/booking-reference validation before paid status. The UI labels Stripe Test Mode; the demo simulator is disabled and is mutually exclusive with the Stripe provider.
+- Set local `PAYMENT_PROVIDER=stripe` and `DEMO_PAYMENTS_ENABLED=false`. Stripe keys remain blank until supplied by the user in `backend/.env`. No Stripe API request or charge was made.
+- Stripe test records now use the distinct `stripe_test` provider label and never count as real revenue; Safepay sandbox records are also excluded from live revenue. Customer/admin views label test-mode payments clearly.
+- Checkout errors now surface Stripe's safe error code and parameter name (never secret values); the invalid-key error path is covered by a focused integration test.
+- On a reported Stripe HTTP 400 with no code, extended diagnostics to surface Stripe's error type/message and parameter while redacting key-shaped values; focused test covers this branch.
+- Verification: backend pytest `19 passed`; Python compile check; frontend lint, TypeScript check, production build pass. Started the app with the backend virtual environment on port 8001; startup succeeded and OpenAPI includes `/api/payments/stripe/webhook`.
+- Files: `backend/app/config.py`, `backend/app/services/payments.py`, `backend/app/api/payments.py`, `backend/app/services/booking.py`, `backend/tests/conftest.py`, `backend/tests/test_booking.py`, `backend/tests/test_payments.py`, `backend/.env.example`, `backend/.env` (local/ignored), `frontend/components/BookingDetails.tsx`, `README.md`.
+
+| 5.7 | Admin notification bell + payment display polish | ✅ Done | Fare display, payment labels, and red admin notification bell implemented; frontend lint, type-check, build, and route smoke pass. |
+
+### 2026-11-28 ? Step 22: Payment label and notification controls
+- Changed the Stripe button to show the fare amount, while retaining a clear notice that test-mode payments do not charge real money. Admin payment badges now show only the status; revenue continues excluding test and simulated payments.
+- Replaced the inline green booking alert with a red header bell, unread count, dropdown booking list, clear action, outside-click close, and Escape-key close. Existing five-second polling feeds new booking notifications.
+- Verification: frontend lint, TypeScript check, and production build pass.
+- Files: `frontend/components/BookingDetails.tsx`, `frontend/components/admin/AdminDashboard.tsx`.
+
+### 2026-11-28 - Feature verification audit
+- Re-ran the complete backend suite after adding route-level coverage: `23 passed`. Coverage includes catalog, booking/seat concurrency, receipts, payment service reconciliation and signature checks, admin authentication, chat endpoint wiring with a mocked agent, Stripe webhook signature gate/dispatch, and internal email-dispatch token enforcement. Removed a vacuous catalog price assertion; departure ordering is asserted directly.
+- Frontend verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` all pass. Production routes `/`, `/search`, `/info`, `/admin/login`, and `/admin` returned HTTP 200 from a local production server. Booking pending status now names the selected checkout provider (Stripe or Safepay).
+- Local API smoke: `/health` returned database up; cities, routes, company info, destinations, and trip search returned data. Protected admin endpoints returned 401 without a session. `docker compose config --quiet` passes, but Docker Engine is inaccessible in this environment, so image build/container health were not verified.
+- External integrations remain unverified against providers: actual SMTP/Brevo delivery, Stripe or Safepay sandbox checkout and callback delivery, and Gemini model responses. Tests mock these outbound calls; no email or payment was sent during verification. A valid Google API key is needed for live agent responses.
+- `docs/SPEC.md` and `IMPLEMENTATION_LOG.md` are absent in this checkout; the available tracker is `IMPLEMENTATION.md`. The original numbered specification Section 12 is therefore unavailable here. Feature status above reflects these checks and does not imply production-provider verification.
+- Files changed in this audit: `backend/tests/test_api.py`, `backend/tests/test_catalog.py`, `frontend/components/BookingDetails.tsx`.
+
+### 2026-11-28 - Phase 1 tracker reconciliation and agent cleanup
+- Reconciled the feature table against the repository and verification results. Marked implemented and verified backend, frontend, booking, payment simulation, checkout reconciliation code paths, admin, and API features as Done. Kept live Gemini conversation/checkpointer persistence, Gemini smoke call, and Docker image verification In progress because this environment lacks a valid Gemini key and usable Docker Engine. Brevo delivery and provider-hosted checkout/webhook delivery are explicitly listed as credential/network-dependent in their feature notes.
+- Fixed stale agent payment instructions: the bot now directs customers to configured booking-page checkout without claiming payment success or asking for card credentials.
+- Fixed agent PostgreSQL checkpointer pool shutdown. API lifespan and chat CLI now close the pool cleanly; CLI exits without the previous interpreter thread warning.
+- Added credential-free tests for LLM configuration, bilingual confirmation classification, payment wording, tool delegation, and pool cleanup. Full backend suite: 33 passed. Tool CLI and chat CLI start/exit checks pass. Frontend lint, TypeScript, and production build had passed in the preceding verification audit.
+- Files: `backend/app/agent/prompts.py`, `backend/app/agent/runner.py`, `backend/app/main.py`, `backend/scripts/chat_cli.py`, `backend/tests/test_agent_components.py`, `IMPLEMENTATION.md`.
