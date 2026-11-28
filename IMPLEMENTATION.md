@@ -212,3 +212,9 @@ Track every feature added to the system. Update this file after each completed b
 - Added per-assistant-message Listen/Stop speech playback using `speechSynthesis`, with Urdu script detection and English fallback. Closing the chat aborts recognition and stops playback. No backend files or API contracts changed.
 - Verification: frontend `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Browser/device microphone and voice availability could not be exercised in this build environment.
 - Files: `frontend/components/ChatWidget.tsx`, `IMPLEMENTATION.md`.
+
+### 2026-11-28 - Voice input controls beside Send
+- Moved the microphone control and Urdu/English selector beside Send. The input displays the live recognition text and the widget shows a Listening status. Recognition now stops after 1.3 seconds without new speech and automatically submits the recognized text; pressing the mic while listening also stops and submits.
+- Continues to hide mic/language controls when neither `SpeechRecognition` nor `webkitSpeechRecognition` is supported. Backend/API remain unchanged.
+- Verification: frontend lint, TypeScript check, and production build pass.
+- Files: `frontend/components/ChatWidget.tsx`, `IMPLEMENTATION.md`.
