@@ -1,4 +1,4 @@
-# SafarAI — Implementation Log
+# Safar Express — Implementation Log
 
 Track every feature added to the system. Update this file after each completed build step.
 
@@ -42,7 +42,7 @@ Track every feature added to the system. Update this file after each completed b
 ### AI Agent
 | # | Feature | Status | Notes / Files |
 |---|---------|--------|---------------|
-| 3.1 | LLM factory (AI Studio Gemini, Vertex stub) | ✅ Done | `backend/app/agent/llm.py`; AI Studio factory configuration is unit-tested without network. Live Gemini calls require a valid API key. |
+| 3.1 | LLM factory (AI Studio + Vertex AI Gemini via ADC) | ✅ Done | `backend/app/agent/llm.py`; both provider configurations are tested without network. Vertex uses project/location settings and ADC; live invocation needs local Google Cloud CLI credentials. |
 | 3.2 | Agent tools wrapping service layer | ✅ Done | `backend/app/agent/tools.py`; service wrappers are implemented; trip tool delegation/limit has a unit test. |
 | 3.3 | System prompt (EN + Roman Urdu, single-company) | ✅ Done | `backend/app/agent/prompts.py`; prompt requirements and current payment guidance are tested. |
 | 3.4 | LangGraph StateGraph + confirmation `interrupt()` | 🚧 In progress | `backend/app/agent/graph.py` implements LangGraph and confirmation interrupts; confirmation classification is tested, but full model-driven conversation needs a valid Gemini key. |
@@ -77,7 +77,7 @@ Track every feature added to the system. Update this file after each completed b
 
 ### 2026-11-28 — Repository audit
 - Reconciled tracker statuses with the current source tree. Present code is marked in progress until runtime verification succeeds; absent frontend routes remain pending.
-- Initial verification was limited by the shell's Python alias and Docker permissions. Follow-up checks found a Windows PostgreSQL process colliding with Docker on port 5432; SafarAI now uses port 5433, and a fresh API process reports database up. Frontend lint/build issues found at audit were fixed in Step 11.
+- Initial verification was limited by the shell's Python alias and Docker permissions. Follow-up checks found a Windows PostgreSQL process colliding with Docker on port 5432; Safar Express now uses port 5433, and a fresh API process reports database up. Frontend lint/build issues found at audit were fixed in Step 11.
 - Section 12 step 11 was the first unbuilt group; its website routes are now implemented. Live booking acceptance remains unverified because the API database cannot be started here.
 
 ### 2026-11-28 — Step 11: Website booking flow
@@ -86,7 +86,7 @@ Track every feature added to the system. Update this file after each completed b
 - Files: `frontend/app/page.tsx`, `frontend/app/layout.tsx`, `frontend/app/globals.css`, `frontend/app/search/page.tsx`, `frontend/app/trips/[id]/page.tsx`, `frontend/app/booking/[code]/page.tsx`, `frontend/components/SearchForm.tsx`, `frontend/components/SearchResults.tsx`, `frontend/components/TripBooking.tsx`, `frontend/components/BookingDetails.tsx`, `frontend/lib/api.ts`.
 - Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Manual booking remains unverified; the pre-existing Uvicorn process on port 8000 still needs a restart to load the new database port.
 
-### 2026-11-28 — SafarAI database port conflict
+### 2026-11-28 — Safar Express database port conflict
 - Windows PostgreSQL and Docker both occupied host port 5432. Moved the Docker host mapping and app defaults to 5433, updated the local backend `.env` DB URLs, and changed the test DB bootstrap to derive its admin URL from settings.
 - Recreated the container without removing `pgdata`; verified the expected DB login, the seven application tables, and `/health` returning `status=ok, database=up` from a fresh API process on port 8001.
 - Files: `docker-compose.yml`, `backend/.env` (local/ignored), `backend/.env.example`, `backend/app/config.py`, `backend/tests/conftest.py`.
@@ -97,7 +97,7 @@ Track every feature added to the system. Update this file after each completed b
 - Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Live chat remains unverified because the configured Google API key is a placeholder.
 
 ### 2026-11-28 — Seed local demo data
-- The database was empty, so ran `python -m scripts.seed` after moving SafarAI to host port 5433.
+- The database was empty, so ran `python -m scripts.seed` after moving Safar Express to host port 5433.
 - Verified 16 cities, 19 terminals, 8 company info rows, 52 directed routes, 1,764 trips across the next seven Pakistan-local dates, and 70,560 seats (40 per trip). API checks returned 16 cities, 52 routes, 10 Islamabad destinations, and 5 Islamabad-to-Lahore trips for 2026-11-29; frontend returned HTTP 200.
 - No application code changed in this seed step. The command is safe to rerun, but it truncates existing demo bookings and seed data.
 
@@ -190,3 +190,12 @@ Track every feature added to the system. Update this file after each completed b
 - Fixed agent PostgreSQL checkpointer pool shutdown. API lifespan and chat CLI now close the pool cleanly; CLI exits without the previous interpreter thread warning.
 - Added credential-free tests for LLM configuration, bilingual confirmation classification, payment wording, tool delegation, and pool cleanup. Full backend suite: 33 passed. Tool CLI and chat CLI start/exit checks pass. Frontend lint, TypeScript, and production build had passed in the preceding verification audit.
 - Files: `backend/app/agent/prompts.py`, `backend/app/agent/runner.py`, `backend/app/main.py`, `backend/scripts/chat_cli.py`, `backend/tests/test_agent_components.py`, `IMPLEMENTATION.md`.
+
+### 2026-11-28 - Step 1: Vertex AI Gemini LLM factory
+- Added the Vertex AI branch to `backend/app/agent/llm.py` using current `ChatGoogleGenerativeAI` Vertex support with explicit project, location, `vertexai=True`, and ADC (no API key passed). Preserved the AI Studio API-key branch. Omitted a temperature override on Vertex because the configured model reports fixed sampling defaults.
+- Added `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` settings. Updated `backend/.env.example` and local ignored `backend/.env` to `LLM_PROVIDER=vertex`, project `safarai-buildathon`, location `global`, and model `gemini-4-hydrogen`. Pinned the compatibility floor to `langchain-google-genai>=4.0.0`, where the consolidated integration supports Vertex.
+- Updated `backend/scripts/smoke_llm.py` to print provider/model/project/location and identify ADC auth before checking text generation and tool calling. Added README instructions for ADC setup and removed Vertex AI from the Phase 2 list.
+- Verification: `pytest tests/test_agent_components.py -q` passes (11 passed); `python -m compileall -q app scripts` passes. `langchain-google-genai` 4.5.3 accepts the configured Vertex fields. The live Gemini smoke could not run: Google Cloud CLI and local ADC credentials are absent in this environment.
+- `docs/SPEC.md` is not present in this checkout, so its Section 9 could not be read; implementation follows the concrete settings and behavior specified in the request.
+- Files: `backend/app/agent/llm.py`, `backend/app/config.py`, `backend/.env.example`, `backend/requirements.txt`, `backend/scripts/smoke_llm.py`, `backend/tests/test_agent_components.py`, `README.md`, `IMPLEMENTATION.md`. Local ignored `backend/.env` was updated and is not committed.
+

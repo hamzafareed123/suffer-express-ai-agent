@@ -4,13 +4,21 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage
 
+from app.config import settings
 from app.agent.llm import get_llm
 from app.agent.tools import search_routes
 
 
 def main():
+    provider = (settings.LLM_PROVIDER or "ai_studio").lower()
+    print(f"Provider: {provider}; model: {settings.GEMINI_MODEL}")
+    if provider == "vertex":
+        print(f"Vertex AI project: {settings.GOOGLE_CLOUD_PROJECT}")
+        print(f"Vertex AI location: {settings.GOOGLE_CLOUD_LOCATION}")
+        print("Authentication: Application Default Credentials (ADC)")
+
     llm = get_llm()
-    print("1) Hello test...")
+    print("1) Text generation test...")
     resp = llm.invoke([HumanMessage(content="Say hello in one short sentence.")])
     print("   ", resp.content)
 

@@ -1,4 +1,4 @@
-# SafarAI — Phase 1
+# Safar Express — Phase 1
 
 Personal AI booking agent for **one** intercity bus company in Pakistan.  
 Phase 1 runs fully on your laptop: Postgres (Docker), FastAPI + LangGraph (Gemini), Next.js website.
@@ -19,7 +19,7 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 copy .env.example .env
-# Set GOOGLE_API_KEY and configure admin access (see Admin access below)
+# Configure Vertex AI ADC and admin access (see Vertex AI Gemini and Admin access below)
 python -m scripts.seed
 uvicorn app.main:app --reload --port 8000
 
@@ -60,6 +60,10 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 
 Copy the generated hash to `ADMIN_PASSWORD_HASH`, choose `ADMIN_USERNAME`, and set the generated secret as `ADMIN_SESSION_SECRET`. Use `ADMIN_SESSION_COOKIE_SECURE=true` behind HTTPS in production. Never commit `.env` or these values.
 
+## Vertex AI Gemini
+
+The default configuration uses Vertex AI with project `safarai-buildathon`, the `global` location, and model `gemini-4-hydrogen`. Local runs authenticate through Application Default Credentials (ADC); no Gemini API key is used for this provider. Install and initialize the Google Cloud CLI, then run `gcloud auth application-default login`. Ensure the Vertex AI API and billing are enabled for the project and the signed-in identity can use Vertex AI. Run `python -m scripts.smoke_llm` from `backend` to test text generation and tool calling. To use AI Studio instead, set `LLM_PROVIDER=ai_studio` and provide `GOOGLE_API_KEY`.
+
 ## Booking confirmation email
 
 Customer web bookings require a passenger email and enqueue a confirmation message in the same database transaction as the booking. Brevo is the configured SMTP relay (`smtp-relay.brevo.com`, port `587`, STARTTLS). In Brevo, retrieve the SMTP login and generate an SMTP key under Settings → SMTP & API; use the exact SMTP login shown there as `SMTP_USERNAME` and the SMTP key as `SMTP_PASSWORD` (do not use a Brevo API key). Verify the sender/domain, then set that sender address as `SMTP_FROM_EMAIL`. The app sends immediately when SMTP is configured and retries failed deliveries from the outbox with exponential backoff. Run a scheduler against `POST /internal/email-outbox/dispatch` with `Authorization: Bearer $INTERNAL_API_TOKEN` to retry pending messages after deploys or mail-provider outages. Set `INTERNAL_API_TOKEN` to a long random secret; internal maintenance routes reject unauthenticated requests.
@@ -86,7 +90,6 @@ To use Stripe's hosted test checkout, set `PAYMENT_PROVIDER=stripe`, `DEMO_PAYME
 
 ## Phase 2 (not built yet)
 
-- Vertex AI branch in `app/agent/llm.py`
 - Cloud Storage receipt backend behind `Storage` interface
 - Cloud SQL via `DATABASE_URL` only
 - Cloud Run (`PORT` already honoured in Dockerfile)

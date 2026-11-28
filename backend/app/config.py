@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """All runtime configuration for SafarAI Phase 1."""
+    """All runtime configuration for Safar Express Phase 1."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -19,6 +19,8 @@ class Settings(BaseSettings):
 
     LLM_PROVIDER: str = "ai_studio"
     GOOGLE_API_KEY: str = ""
+    GOOGLE_CLOUD_PROJECT: str = ""
+    GOOGLE_CLOUD_LOCATION: str = "global"
     GEMINI_MODEL: str = "gemini-2.5-flash"
 
     SEAT_HOLD_MINUTES: int = 5

@@ -42,9 +42,33 @@ def test_llm_factory_configures_ai_studio_without_network(monkeypatch):
     assert constructed == {"model": "gemini-test", "google_api_key": "test-key", "temperature": 0.2}
 
 
-def test_vertex_provider_reports_explicit_phase_two_status(monkeypatch):
+def test_llm_factory_configures_vertex_with_adc_without_api_key(monkeypatch):
+    constructed = {}
+
+    class FakeChatModel:
+        def __init__(self, **kwargs):
+            constructed.update(kwargs)
+
+    monkeypatch.setattr(llm, "ChatGoogleGenerativeAI", FakeChatModel)
     monkeypatch.setattr(settings, "LLM_PROVIDER", "vertex")
-    with pytest.raises(NotImplementedError, match="Phase 2"):
+    monkeypatch.setattr(settings, "GOOGLE_CLOUD_PROJECT", "safarai-buildathon")
+    monkeypatch.setattr(settings, "GOOGLE_CLOUD_LOCATION", "global")
+    monkeypatch.setattr(settings, "GEMINI_MODEL", "gemini-4-hydrogen")
+
+    model = llm.get_llm()
+    assert isinstance(model, FakeChatModel)
+    assert constructed == {
+        "model": "gemini-4-hydrogen",
+        "project": "safarai-buildathon",
+        "location": "global",
+        "vertexai": True,
+    }
+
+
+def test_vertex_provider_requires_project(monkeypatch):
+    monkeypatch.setattr(settings, "LLM_PROVIDER", "vertex")
+    monkeypatch.setattr(settings, "GOOGLE_CLOUD_PROJECT", "  ")
+    with pytest.raises(ValueError, match="GOOGLE_CLOUD_PROJECT is required"):
         llm.get_llm()
 
 

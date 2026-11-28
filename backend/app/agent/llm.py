@@ -23,9 +23,14 @@ def get_llm():
         )
 
     if provider == "vertex":
-        # Phase 2: switch to Vertex AI / ChatGoogleGenerativeAI with vertexai=True
-        raise NotImplementedError(
-            "Vertex AI provider is Phase 2. Set LLM_PROVIDER=ai_studio for Phase 1."
+        project = settings.GOOGLE_CLOUD_PROJECT.strip()
+        if not project:
+            raise ValueError("GOOGLE_CLOUD_PROJECT is required when LLM_PROVIDER=vertex")
+        return ChatGoogleGenerativeAI(
+            model=settings.GEMINI_MODEL,
+            project=project,
+            location=settings.GOOGLE_CLOUD_LOCATION,
+            vertexai=True,
         )
 
     raise ValueError(f"Unknown LLM_PROVIDER: {provider}")
