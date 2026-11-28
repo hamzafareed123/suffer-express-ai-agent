@@ -206,3 +206,9 @@ Track every feature added to the system. Update this file after each completed b
 - Seed result for 2026-11-28 through 2026-12-27: 24 directed routes added (76 total), 9,644 trips added (11,408 scheduled trips in range), 385,760 seats added (456,320 total seats), and existing 24 bookings preserved. A second run added zero duplicate routes, trips, or seats. Database check confirmed no scheduled trip lacks seats and each has exactly 40.
 - Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Seeder syntax was exercised by two successful database runs.
 - Files: `frontend/components/ChatWidget.tsx`, `backend/scripts/extend_schedule.py`, `README.md`, `IMPLEMENTATION.md`.
+
+### 2026-11-28 - Chat voice input and spoken replies
+- Added browser capability detection for Web Speech API recognition and synthesis; voice controls remain hidden when each capability is unavailable. Speech input offers Urdu (`ur-PK`, default) and English (`en-PK`), displays interim/final transcript text, and sends the recognized final text through the existing `/api/chat` client. Microphone permission and recognition errors are shown in the widget.
+- Added per-assistant-message Listen/Stop speech playback using `speechSynthesis`, with Urdu script detection and English fallback. Closing the chat aborts recognition and stops playback. No backend files or API contracts changed.
+- Verification: frontend `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Browser/device microphone and voice availability could not be exercised in this build environment.
+- Files: `frontend/components/ChatWidget.tsx`, `IMPLEMENTATION.md`.
