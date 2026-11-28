@@ -21,6 +21,8 @@ pip install -r requirements.txt
 copy .env.example .env
 # Configure Vertex AI ADC and admin access (see Vertex AI Gemini and Admin access below)
 python -m scripts.seed
+# Extend an existing seed without removing bookings; adds routes and 30 days of trips/seats:
+python -m scripts.extend_schedule
 uvicorn app.main:app --reload --port 8000
 
 # 3. Frontend (new terminal)

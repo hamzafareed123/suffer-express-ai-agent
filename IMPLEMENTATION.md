@@ -199,3 +199,10 @@ Track every feature added to the system. Update this file after each completed b
 - `docs/SPEC.md` is not present in this checkout, so its Section 9 could not be read; implementation follows the concrete settings and behavior specified in the request.
 - Files: `backend/app/agent/llm.py`, `backend/app/config.py`, `backend/.env.example`, `backend/requirements.txt`, `backend/scripts/smoke_llm.py`, `backend/tests/test_agent_components.py`, `README.md`, `IMPLEMENTATION.md`. Local ignored `backend/.env` was updated and is not committed.
 
+
+### 2026-11-28 - UI Step 1: ChatWidget activity and responsive chat
+- Reworked chat messages into labeled customer/assistant bubbles with readable wrapping and compact assistant activity cards. Activity shows formatted tool names and short input summaries, omitting passenger name, phone, and email. Added animated loading dots, accessible status text, mobile full-viewport chat with safe-area padding, and removed the overlapping launcher while the dialog is open.
+- Added `backend/scripts/extend_schedule.py`, an additive, repeat-safe local data seeder that preserves bookings and existing seat status. It adds missing directed city routes and fills the next 30 local dates with scheduled coach trips and 40 seats per trip. Updated README with the command.
+- Seed result for 2026-11-28 through 2026-12-27: 24 directed routes added (76 total), 9,644 trips added (11,408 scheduled trips in range), 385,760 seats added (456,320 total seats), and existing 24 bookings preserved. A second run added zero duplicate routes, trips, or seats. Database check confirmed no scheduled trip lacks seats and each has exactly 40.
+- Verification: `npm.cmd run lint`, `node_modules/.bin/tsc.cmd --noEmit`, and `npm.cmd run build` pass. Seeder syntax was exercised by two successful database runs.
+- Files: `frontend/components/ChatWidget.tsx`, `backend/scripts/extend_schedule.py`, `README.md`, `IMPLEMENTATION.md`.
