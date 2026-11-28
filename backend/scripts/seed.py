@@ -128,8 +128,8 @@ def company_info_rows() -> list[tuple[str, str, str]]:
         (
             "payment",
             "Payment",
-            "Demo version: pay at the terminal counter before boarding. "
-            "Online payment is not available yet.",
+            "Pay online through the secure booking-page checkout in test mode (no real money is charged), "
+            "or pay at the terminal counter before boarding.",
         ),
         (
             "facilities",

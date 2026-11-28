@@ -2,11 +2,52 @@
 
 from __future__ import annotations
 
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.types import Command
 
 from app.agent import graph, llm, tools
-from app.agent.prompts import build_system_prompt
+from app.agent.prompts import build_success_text, build_system_prompt
 from app.config import settings
+from app.db import get_conn
+
+
+def _seed_trip_for_agent_confirmation():
+    with get_conn() as conn:
+        origin = conn.execute("INSERT INTO cities (name) VALUES ('Islamabad') RETURNING id").fetchone()["id"]
+        destination = conn.execute("INSERT INTO cities (name) VALUES ('Lahore') RETURNING id").fetchone()["id"]
+        origin_terminal = conn.execute(
+            "INSERT INTO terminals (city_id, name, kind, address) VALUES (%s, 'Main', 'terminal', 'Address A') RETURNING id",
+            (origin,),
+        ).fetchone()["id"]
+        destination_terminal = conn.execute(
+            "INSERT INTO terminals (city_id, name, kind, address) VALUES (%s, 'Main', 'terminal', 'Address B') RETURNING id",
+            (destination,),
+        ).fetchone()["id"]
+        route_id = conn.execute(
+            "INSERT INTO routes (from_city_id, to_city_id, distance_km, duration_minutes) VALUES (%s, %s, 380, 270) RETURNING id",
+            (origin, destination),
+        ).fetchone()["id"]
+        departure = datetime.combine(datetime.now(ZoneInfo(settings.TIMEZONE)).date() + timedelta(days=1), time(9, 0), tzinfo=ZoneInfo(settings.TIMEZONE))
+        trip_id = conn.execute(
+            """INSERT INTO trips (route_id, from_terminal_id, to_terminal_id, departure_time, price_pkr, bus_type)
+               VALUES (%s, %s, %s, %s, 2400, 'Business') RETURNING id""",
+            (route_id, origin_terminal, destination_terminal, departure),
+        ).fetchone()["id"]
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO seats (trip_id, seat_number, status) VALUES (%s, %s, 'available')",
+                [(trip_id, number) for number in range(1, 41)],
+            )
+        conn.execute(
+            "INSERT INTO company_info (topic, title, content) VALUES ('payment', 'Payment', 'Pay at the terminal counter before boarding.')"
+        )
+        conn.commit()
+    return trip_id
 
 
 @pytest.mark.parametrize(
@@ -17,12 +58,128 @@ def test_confirmation_classifier_handles_english_and_roman_urdu(text, expected):
     assert graph.classify_confirmation(text) == expected
 
 
+def test_confirmation_question_uses_payment_tool_and_keeps_seats_held(monkeypatch):
+    trip_id = _seed_trip_for_agent_confirmation()
+    payment_tool_calls = []
+
+    class FakePaymentInfoTool:
+        @staticmethod
+        def invoke(arguments):
+            payment_tool_calls.append(arguments)
+            return {"topic": "payment", "content": "Pay at the terminal counter before boarding."}
+
+    class FakeChatModel:
+        def bind_tools(self, _bound_tools):
+            return self
+
+        def invoke(self, messages):
+            system = "\n".join(str(message.content) for message in messages if message.type == "system")
+            if "Classify the user reply" in system:
+                answer = str(messages[-1].content).strip().lower()
+                return AIMessage(content="YES" if answer == "yes" else "UNCLEAR")
+            if "They asked a question instead of" in system:
+                assert any("Pay at the terminal counter before boarding." in str(m.content) for m in messages)
+                return AIMessage(content="Payment is due at the terminal before boarding.")
+            return AIMessage(
+                content="",
+                tool_calls=[{
+                    "name": "propose_booking",
+                    "args": {
+                        "trip_id": trip_id,
+                        "seat_numbers": [2],
+                        "passenger_name": "Test Passenger",
+                    },
+                    "id": "propose-1",
+                    "type": "tool_call",
+                }],
+            )
+
+    monkeypatch.setattr(graph, "get_llm", lambda: FakeChatModel())
+    monkeypatch.setattr(graph, "get_company_info", FakePaymentInfoTool())
+    assistant = graph.build_graph(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": "confirmation-payment-question"}}
+    initial = assistant.invoke(
+        {
+            "messages": [HumanMessage(content="Book seat 2 from Islamabad to Lahore for Test Passenger")],
+            "session_id": "confirmation-payment-question",
+            "pending": None,
+            "receipt_url": None,
+        },
+        config,
+    )
+    assert initial.get("__interrupt__")
+
+    response = assistant.invoke(Command(resume="Can I pay online?"), config)
+    confirmation = response["__interrupt__"][0].value["summary"]
+    assert "Payment is due at the terminal" in confirmation
+    assert "Please confirm this booking" in confirmation
+    assert payment_tool_calls and payment_tool_calls[0] == {"topic": "payment"}
+    with get_conn() as conn:
+        seat = conn.execute("SELECT status, held_by FROM seats WHERE trip_id = %s AND seat_number = 2", (trip_id,)).fetchone()
+        booking_count = conn.execute("SELECT COUNT(*) AS n FROM bookings").fetchone()["n"]
+    assert seat == {"status": "held", "held_by": "confirmation-payment-question"}
+    assert booking_count == 0
+
+    completed = assistant.invoke(Command(resume="yes"), config)
+    assert "Booking confirmed!" in completed["messages"][-1].content
+    with get_conn() as conn:
+        seat_status = conn.execute("SELECT status FROM seats WHERE trip_id = %s AND seat_number = 2", (trip_id,)).fetchone()["status"]
+        booking_count = conn.execute("SELECT COUNT(*) AS n FROM bookings").fetchone()["n"]
+    assert seat_status == "booked"
+    assert booking_count == 1
+
+
 def test_system_prompt_uses_company_timezone_and_safe_online_payment_guidance():
     prompt = build_system_prompt(company="Safar Express")
     assert "official booking assistant of Safar Express" in prompt
     assert "Asia/Karachi" in prompt
-    assert "never claim a payment succeeded" in prompt
+    assert "never claim a payment succeeded" in prompt.lower()
     assert "Payment is not handled online" not in prompt
+
+
+def test_payment_prompt_lists_test_checkout_and_terminal_without_requesting_card_details():
+    prompt = build_system_prompt(company="Safar Express")
+    assert "secure booking-page" in prompt
+    assert "test mode; no real charge" in prompt
+    assert "terminal counter" in prompt
+    assert "Never ask for card details" in prompt
+    assert 'payment_status "paid"' in prompt
+
+
+def test_get_booking_tool_exposes_payment_status(monkeypatch):
+    monkeypatch.setattr(
+        tools.booking,
+        "get_booking",
+        lambda code: {
+            "booking_code": code,
+            "status": "confirmed",
+            "payment_status": "pending",
+            "payment_provider": "stripe_test",
+            "from_city": "Islamabad",
+            "to_city": "Lahore",
+            "departure_local": "Tomorrow 9:00 AM",
+            "seat_numbers": [4],
+            "total_price_pkr": 2400,
+            "passenger_name": "Test Passenger",
+            "receipt_url": None,
+        },
+    )
+
+    result = tools.get_booking.invoke({"booking_code": "SAF-TEST1"})
+    assert result["payment_status"] == "pending"
+    assert result["payment_provider"] == "stripe_test"
+
+
+def test_success_message_includes_frontend_booking_page_link(monkeypatch):
+    monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "https://safar.example/")
+    result = build_success_text({
+        "booking_code": "SAF-TEST1",
+        "seat_numbers": [2, 3],
+        "total_price_pkr": 4800,
+        "receipt_url": "http://localhost:8000/receipts/SAF-TEST1.pdf",
+    })
+    assert "Booking page: https://safar.example/booking/SAF-TEST1" in result
+    assert "Receipt: http://localhost:8000/receipts/SAF-TEST1.pdf" in result
 
 
 def test_llm_factory_configures_ai_studio_without_network(monkeypatch):

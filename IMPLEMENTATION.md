@@ -218,3 +218,15 @@ Track every feature added to the system. Update this file after each completed b
 - Continues to hide mic/language controls when neither `SpeechRecognition` nor `webkitSpeechRecognition` is supported. Backend/API remain unchanged.
 - Verification: frontend lint, TypeScript check, and production build pass.
 - Files: `frontend/components/ChatWidget.tsx`, `IMPLEMENTATION.md`.
+
+### 2026-11-28 - Agent item 1: answer questions during booking confirmation
+- An unclear confirmation reply now gets an answer through the existing read-only info tools, then the original booking summary is presented again for yes/no. Payment-related questions explicitly fetch `get_company_info('payment')`; the confirmation path only binds information tools and cannot create or alter a booking. The existing pending state and seat hold remain intact while the graph is interrupted again.
+- Added a graph integration regression test with an in-memory checkpointer and test database. It verifies the payment policy tool is called, the payment answer and confirmation summary are both returned, seats stay held with no booking before consent, and a subsequent yes completes the booking.
+- Verification: full backend suite `35 passed`; frontend lint, TypeScript check, and production build pass.
+- Files: `backend/app/agent/graph.py`, `backend/tests/test_agent_components.py`, `IMPLEMENTATION.md`.
+
+### 2026-11-28 - Agent payment answers and booking links
+- Updated agent payment guidance to explain the two available choices: secure checkout from the booking page in test mode (no real charge), or payment at the terminal counter. The prompt explicitly prohibits asking for card details and requires payment questions to use the company payment policy. For “is my payment done?” the agent must look up the booking and report its actual payment status; only `paid` means payment is complete.
+- `get_booking` now returns `payment_status` and `payment_provider` alongside booking details. Booking confirmation replies now include a clickable direct frontend booking page link. Updated the seeded payment policy and the existing local database policy text to match the checkout behavior.
+- Added focused tests for payment wording/card safety, payment fields in the booking lookup tool, and the booking page link. Verification: focused agent suite `15 passed`; full backend suite `38 passed`; frontend lint, TypeScript check, and production build pass.
+- Files: `backend/app/agent/prompts.py`, `backend/app/agent/tools.py`, `backend/scripts/seed.py`, `backend/tests/test_agent_components.py`, `frontend/components/ChatWidget.tsx`, `IMPLEMENTATION.md`.

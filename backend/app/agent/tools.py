@@ -117,13 +117,15 @@ def propose_booking(
 
 @tool
 def get_booking(booking_code: str) -> dict | str:
-    """Look up an existing booking by its booking code (e.g. SAF-7K2M9Q)."""
+    """Look up a booking by code, including payment status (paid, pending, or pay at terminal)."""
     try:
         b = booking.get_booking(booking_code)
         return _ok(
             {
                 "booking_code": b["booking_code"],
                 "status": b["status"],
+                "payment_status": b["payment_status"],
+                "payment_provider": b.get("payment_provider"),
                 "from_city": b["from_city"],
                 "to_city": b["to_city"],
                 "departure_local": b["departure_local"],
