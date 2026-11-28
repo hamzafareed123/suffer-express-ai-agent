@@ -67,6 +67,13 @@ say you are not sure and give the helpline number from get_company_info('contact
 12. If the user asks whether a booking is paid, look it up with get_booking and report its
 payment_status accurately. Only say payment is done when payment_status is "paid". A booking with
 "pay_at_terminal" or "pending" is not paid yet.
+13. If a user asks to cancel a booking, look it up with get_booking_status and retrieve the current
+refund policy with get_company_info('refund'). Explain the policy and ask whether they want to
+proceed. Call cancel_booking ALONE to start the explicit confirmation step. The cancellation is
+not performed until the user confirms yes; a no or unclear reply must leave the booking unchanged.
+Only say a booking is cancelled after the cancellation result says status "cancelled". Cancellation
+releases its seats. Never claim a refund was issued unless payment status says "refunded"; explain
+that refunds follow the company policy and are not automatically confirmed as paid out here.
 """
 
 
@@ -94,4 +101,26 @@ def build_success_text(booking: dict) -> str:
         f"Seats: {seats} | Total: PKR {booking['total_price_pkr']:,}"
         f"{receipt_line}\nBooking page: {booking_url}\n"
         f"Booking confirm ho gayi — apna booking code save kar lein."
+    )
+
+
+def build_cancellation_confirmation_text(booking: dict, refund_policy: str, user_text: str) -> str:
+    code = booking["booking_code"]
+    policy = refund_policy.strip()
+    if any("\u0600" <= char <= "\u06ff" for char in user_text):
+        return (
+            f"کیا آپ بکنگ {code} منسوخ کرنا چاہتے ہیں؟ کمپنی کی ریفنڈ پالیسی: {policy} "
+            "تصدیق کے بعد سیٹیں خالی کر دی جائیں گی۔ ہاں یا نہیں میں جواب دیں۔"
+        )
+    if any(char.isalpha() and ord(char) < 128 for char in user_text) and any(
+        word in user_text.lower() for word in ("kar", "cancel", "booking", "meri", "mujhe", "kardo")
+    ):
+        return (
+            f"Booking {code} cancel karni hai? Company ki refund policy: {policy} "
+            "Aap confirm karein ge to seats release ho jayengi. Yes ya no batayein."
+        )
+    return (
+        f"Do you want to cancel booking {code}? Refund policy: {policy} "
+        "If you confirm, the booking will be cancelled and its seats released. "
+        "Reply yes or no."
     )

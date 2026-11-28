@@ -139,6 +139,37 @@ def get_booking(booking_code: str) -> dict | str:
         return _err(e)
 
 
+@tool
+def get_booking_status(booking_code: str) -> dict | str:
+    """Look up a booking's current booking status, payment status, and departure details."""
+    try:
+        b = booking.get_booking(booking_code)
+        return _ok(
+            {
+                "booking_code": b["booking_code"],
+                "status": b["status"],
+                "payment_status": b["payment_status"],
+                "departure_local": b["departure_local"],
+                "from_city": b["from_city"],
+                "to_city": b["to_city"],
+                "seat_numbers": b["seat_numbers"],
+            }
+        )
+    except Exception as e:
+        return _err(e)
+
+
+@tool
+def cancel_booking(booking_code: str, confirmed: bool = False) -> dict | str:
+    """Start a booking cancellation. Cancellation requires the user's explicit confirmation."""
+    if not confirmed:
+        return "ERROR: Cancellation requires explicit user confirmation first."
+    try:
+        return _ok(booking.cancel_booking(booking_code))
+    except Exception as e:
+        return _err(e)
+
+
 INFO_TOOLS = [
     search_routes,
     list_destinations,
@@ -147,6 +178,7 @@ INFO_TOOLS = [
     get_company_info,
     check_seat_availability,
     get_booking,
+    get_booking_status,
 ]
 
-ALL_TOOLS = INFO_TOOLS + [propose_booking]
+ALL_TOOLS = INFO_TOOLS + [propose_booking, cancel_booking]

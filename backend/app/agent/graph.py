@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import json
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -15,12 +16,19 @@ from app.agent.llm import get_llm
 from app.agent.prompts import (
     CANCELLED_TEXT,
     HOLD_EXPIRED_TEXT,
+    build_cancellation_confirmation_text,
     build_confirmation_text,
     build_success_text,
     build_system_prompt,
     now_karachi,
 )
-from app.agent.tools import ALL_TOOLS, INFO_TOOLS, propose_booking
+from app.agent.tools import (
+    ALL_TOOLS,
+    INFO_TOOLS,
+    cancel_booking as cancel_booking_tool,
+    get_company_info,
+    propose_booking,
+)
 from app.config import settings
 from app.errors import HoldExpiredError, SeatUnavailableError
 from app.services import booking, catalog
@@ -34,6 +42,10 @@ YES_WORDS = {
 NO_WORDS = {
     "no", "n", "cancel", "nahi", "nahin", "na", "mat karo", "rehne do",
 }
+PAYMENT_QUESTION_MARKERS = (
+    "pay", "payment", "online", "cash", "card", "paisa", "paise", "paisy",
+    "stripe", "safepay", "ادائیگی", "پیسے", "کارڈ", "آن لائن",
+)
 
 
 class BookingState(TypedDict):
@@ -90,9 +102,60 @@ def classify_confirmation(text: str) -> Literal["yes", "no", "unclear"]:
     return "unclear"
 
 
+def is_payment_question(text: str) -> bool:
+    normalized = (text or "").strip().lower()
+    return any(marker in normalized for marker in PAYMENT_QUESTION_MARKERS)
+
+
 def build_graph(checkpointer=None):
     """Compile the booking agent graph."""
-    llm_with_tools = get_llm().bind_tools(ALL_TOOLS)
+    llm = get_llm()
+    llm_with_tools = llm.bind_tools(ALL_TOOLS)
+    llm_with_info_tools = llm.bind_tools(INFO_TOOLS)
+    info_tools_by_name = {tool.name: tool for tool in INFO_TOOLS}
+
+    def answer_confirmation_question(state: BookingState, question: str) -> str:
+        prompt = build_system_prompt(now=now_karachi(), company=settings.COMPANY_NAME)
+        prompt += (
+            "\nThe user has an active booking confirmation pending. They asked a question instead of "
+            "confirming or cancelling. Answer only that question using information tools, do not "
+            "confirm/cancel or modify the booking, and do not ask them to re-enter booking details."
+        )
+        if is_payment_question(question):
+            payment_policy = get_company_info.invoke({"topic": "payment"})
+            prompt += (
+                "\nAuthoritative result from get_company_info('payment'): "
+                + json.dumps(payment_policy, ensure_ascii=False, default=str)
+            )
+        messages = [SystemMessage(content=prompt), *state["messages"], HumanMessage(content=question)]
+
+        for _ in range(3):
+            response = llm_with_info_tools.invoke(messages)
+            tool_calls = getattr(response, "tool_calls", None) or []
+            if not tool_calls:
+                answer = extract_text(response.content).strip()
+                if answer:
+                    return answer
+                break
+
+            messages.append(response)
+            for call in tool_calls:
+                tool = info_tools_by_name.get(call.get("name"))
+                if tool is None:
+                    result = "ERROR: This information is not available."
+                else:
+                    try:
+                        result = tool.invoke(call.get("args") or {})
+                    except Exception as exc:
+                        result = f"ERROR: {exc}"
+                messages.append(
+                    ToolMessage(
+                        content=json.dumps(result, ensure_ascii=False, default=str),
+                        tool_call_id=call["id"],
+                    )
+                )
+
+        return "I can help answer that. Your booking is still waiting for confirmation."
 
     def agent_node(state: BookingState):
         prompt = build_system_prompt(now=now_karachi(), company=settings.COMPANY_NAME)
@@ -117,11 +180,68 @@ def build_graph(checkpointer=None):
     def route_after_agent(state: BookingState):
         last = state["messages"][-1]
         calls = getattr(last, "tool_calls", None) or []
+        if any(c.get("name") == "cancel_booking" for c in calls):
+            return "prepare_cancel"
         if not calls:
             return END
         if any(c.get("name") == "propose_booking" for c in calls):
             return "prepare_booking"
         return "info_tools"
+
+    def prepare_cancel_node(state: BookingState):
+        last = state["messages"][-1]
+        call = next(c for c in last.tool_calls if c["name"] == "cancel_booking")
+        code = str(call.get("args", {}).get("booking_code") or "").strip()
+
+        try:
+            existing = booking.get_booking(code)
+            policy = get_company_info.invoke({"topic": "refund"})
+            if not isinstance(policy, dict) or not policy.get("content"):
+                detail = policy if isinstance(policy, str) else "Refund policy is unavailable."
+                raise ValueError(f"Cannot start cancellation without the refund policy: {detail}")
+        except Exception as exc:
+            return {
+                "messages": [
+                    ToolMessage(content=f"ERROR: {exc}", tool_call_id=call["id"])
+                ]
+            }
+
+        if existing["status"] == "cancelled":
+            result = {"booking_code": existing["booking_code"], "status": "cancelled", "already_cancelled": True}
+            return {"messages": [ToolMessage(content=json.dumps(result), tool_call_id=call["id"])]}
+
+        latest_user_message = next(
+            (message for message in reversed(state["messages"]) if isinstance(message, HumanMessage)),
+            HumanMessage(content=""),
+        )
+        summary = build_cancellation_confirmation_text(
+            existing, str(policy["content"]), extract_text(latest_user_message.content)
+        )
+        # Keep interrupt outside exception handlers; LangGraph uses an internal exception to pause execution.
+        answer = interrupt({"type": "confirm_cancellation", "summary": summary})
+        decision = classify_confirmation(str(answer))
+        while decision == "unclear":
+            answer = interrupt(
+                {
+                    "type": "confirm_cancellation",
+                    "summary": f"{summary}\nPlease reply yes or no.",
+                }
+            )
+            decision = classify_confirmation(str(answer))
+
+        if decision == "no":
+            result = {
+                "booking_code": existing["booking_code"],
+                "status": existing["status"],
+                "cancelled": False,
+                "message": "The user declined cancellation; the booking and seats are unchanged.",
+            }
+        else:
+            # The model cannot bypass the interrupt above; only this confirmed branch sets confirmed=True.
+            result = cancel_booking_tool.invoke({"booking_code": code, "confirmed": True})
+        content = json.dumps(result, ensure_ascii=False, default=str)
+
+        return {"messages": [ToolMessage(content=content, tool_call_id=call["id"])]}
 
     def prepare_booking_node(state: BookingState):
         last = state["messages"][-1]
@@ -179,13 +299,13 @@ def build_graph(checkpointer=None):
             {"type": "confirm_booking", "summary": state["pending"]["summary"]}
         )
         decision = classify_confirmation(str(answer))
-        # Re-ask on unclear
+        # Answer questions without releasing the hold or changing the pending booking.
         while decision == "unclear":
+            response = answer_confirmation_question(state, str(answer))
             answer = interrupt(
                 {
                     "type": "confirm_booking",
-                    "summary": state["pending"]["summary"]
-                    + "\nPlease reply yes or no.",
+                    "summary": f"{response}\n\n{state['pending']['summary']}\nPlease reply yes or no.",
                 }
             )
             decision = classify_confirmation(str(answer))
@@ -226,14 +346,21 @@ def build_graph(checkpointer=None):
     g.add_node("agent", agent_node)
     g.add_node("info_tools", ToolNode(INFO_TOOLS))
     g.add_node("prepare_booking", prepare_booking_node)
+    g.add_node("prepare_cancel", prepare_cancel_node)
     g.add_node("confirm", confirm_node)
     g.add_edge(START, "agent")
     g.add_conditional_edges(
         "agent",
         route_after_agent,
-        {"info_tools": "info_tools", "prepare_booking": "prepare_booking", END: END},
+        {
+            "info_tools": "info_tools",
+            "prepare_booking": "prepare_booking",
+            "prepare_cancel": "prepare_cancel",
+            END: END,
+        },
     )
     g.add_edge("info_tools", "agent")
+    g.add_edge("prepare_cancel", "agent")
     g.add_conditional_edges(
         "prepare_booking",
         after_prepare,

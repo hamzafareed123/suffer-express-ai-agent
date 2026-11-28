@@ -144,6 +144,9 @@ def test_payment_prompt_lists_test_checkout_and_terminal_without_requesting_card
     assert "terminal counter" in prompt
     assert "Never ask for card details" in prompt
     assert 'payment_status "paid"' in prompt
+    assert "get_booking_status" in prompt
+    assert "get_company_info('refund')" in prompt
+    assert "explicit confirmation step" in prompt
 
 
 def test_get_booking_tool_exposes_payment_status(monkeypatch):
@@ -168,6 +171,109 @@ def test_get_booking_tool_exposes_payment_status(monkeypatch):
     result = tools.get_booking.invoke({"booking_code": "SAF-TEST1"})
     assert result["payment_status"] == "pending"
     assert result["payment_provider"] == "stripe_test"
+
+
+def test_get_booking_status_tool_returns_booking_and_payment_status(monkeypatch):
+    monkeypatch.setattr(
+        tools.booking,
+        "get_booking",
+        lambda code: {
+            "booking_code": code,
+            "status": "confirmed",
+            "payment_status": "paid",
+            "departure_local": "Tomorrow 9:00 AM",
+            "from_city": "Islamabad",
+            "to_city": "Lahore",
+            "seat_numbers": [2, 3],
+        },
+    )
+    result = tools.get_booking_status.invoke({"booking_code": "SAF-TEST2"})
+    assert result == {
+        "booking_code": "SAF-TEST2",
+        "status": "confirmed",
+        "payment_status": "paid",
+        "departure_local": "Tomorrow 9:00 AM",
+        "from_city": "Islamabad",
+        "to_city": "Lahore",
+        "seat_numbers": [2, 3],
+    }
+
+
+def test_cancel_booking_tool_requires_confirmation(monkeypatch):
+    cancellations = []
+    monkeypatch.setattr(tools.booking, "cancel_booking", lambda code: cancellations.append(code) or {"status": "cancelled"})
+
+    blocked = tools.cancel_booking.invoke({"booking_code": "SAF-TEST3"})
+    assert isinstance(blocked, str) and "explicit user confirmation" in blocked
+    assert cancellations == []
+
+    confirmed = tools.cancel_booking.invoke({"booking_code": "SAF-TEST3", "confirmed": True})
+    assert confirmed == {"status": "cancelled"}
+    assert cancellations == ["SAF-TEST3"]
+
+
+@pytest.mark.parametrize(("answer", "should_cancel"), [("no", False), ("yes", True)])
+def test_agent_cancellation_requires_confirmation_and_reads_refund_policy(monkeypatch, answer, should_cancel):
+    existing = {
+        "booking_code": "SAF-CANCEL1",
+        "status": "confirmed",
+        "payment_status": "paid",
+        "departure_local": "Tomorrow 9:00 AM",
+        "from_city": "Islamabad",
+        "to_city": "Lahore",
+        "seat_numbers": [4],
+    }
+    policy_calls = []
+    cancellation_calls = []
+
+    class FakeRefundInfoTool:
+        @staticmethod
+        def invoke(arguments):
+            policy_calls.append(arguments)
+            return {"topic": "refund", "content": "Full refund before 6 hours; 50 percent within 6 hours; no refund after departure."}
+
+    class FakeChatModel:
+        def bind_tools(self, _bound_tools):
+            return self
+
+        def invoke(self, messages):
+            if any(getattr(message, "tool_call_id", None) == "cancel-1" for message in messages):
+                return AIMessage(content="Cancellation request processed.")
+            return AIMessage(
+                content="",
+                tool_calls=[{
+                    "name": "cancel_booking",
+                    "args": {"booking_code": "SAF-CANCEL1"},
+                    "id": "cancel-1",
+                    "type": "tool_call",
+                }],
+            )
+
+    monkeypatch.setattr(graph, "get_llm", lambda: FakeChatModel())
+    monkeypatch.setattr(graph.booking, "get_booking", lambda _code: existing)
+    monkeypatch.setattr(graph.booking, "cancel_booking", lambda code: cancellation_calls.append(code) or {**existing, "status": "cancelled"})
+    monkeypatch.setattr(graph, "get_company_info", FakeRefundInfoTool())
+    assistant = graph.build_graph(checkpointer=MemorySaver())
+    config = {"configurable": {"thread_id": f"cancel-{answer}"}}
+
+    initial = assistant.invoke(
+        {
+            "messages": [HumanMessage(content="Please cancel booking SAF-CANCEL1")],
+            "session_id": f"cancel-{answer}",
+            "pending": None,
+            "receipt_url": None,
+        },
+        config,
+    )
+    assert initial.get("__interrupt__"), initial["messages"][-1].content
+    summary = initial["__interrupt__"][0].value["summary"]
+    assert "Full refund before 6 hours" in summary
+    assert cancellation_calls == []
+
+    assistant.invoke(Command(resume=answer), config)
+    assert len(policy_calls) >= 1
+    assert all(call == {"topic": "refund"} for call in policy_calls)
+    assert cancellation_calls == (["SAF-CANCEL1"] if should_cancel else [])
 
 
 def test_success_message_includes_frontend_booking_page_link(monkeypatch):

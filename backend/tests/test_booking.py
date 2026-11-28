@@ -119,6 +119,19 @@ def test_demo_payment_is_simulated_and_does_not_count_as_provider_revenue(monkey
     assert row == {"provider": "demo", "status": "paid"}
 
 
+def test_cancel_booking_releases_booked_seats():
+    tid = _seed_trip()
+    booking.hold_seats(tid, [8, 9], "sess-cancel")
+    confirmed = booking.confirm_booking(tid, [8, 9], "sess-cancel", "Cancel Rider", "03001234567")
+
+    cancelled = booking.cancel_booking(confirmed["booking_code"])
+
+    assert cancelled["status"] == "cancelled"
+    seats = catalog.get_seats(tid)["seats"]
+    released = {seat["seat_number"] for seat in seats if seat["status"] == "available"}
+    assert {8, 9}.issubset(released)
+
+
 def test_stripe_test_checkout_and_signed_webhook(monkeypatch):
     tid = _seed_trip()
     booking.hold_seats(tid, [6], "sess-stripe")
