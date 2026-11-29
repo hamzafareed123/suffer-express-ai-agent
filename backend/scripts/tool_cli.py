@@ -18,7 +18,7 @@ def pp(data):
 
 def main():
     open_pool()
-    print("SafarAI tool CLI. Commands: cities, destinations, trips, seats, hold, confirm, booking, company, quit")
+    print("Safar Express tool CLI. Commands: cities, destinations, trips, seats, hold, confirm, booking, company, quit")
     session = "cli-session-1"
     tz = ZoneInfo(settings.TIMEZONE)
     tomorrow = (date.today() + timedelta(days=1)).isoformat()

@@ -243,7 +243,7 @@ def create_stripe_checkout(booking_code: str) -> dict:
                 "client_reference_id": code,
                 "customer_email": booking["passenger_email"] or "",
                 "line_items[0][price_data][currency]": "pkr",
-                "line_items[0][price_data][product_data][name]": f"SafarAI bus booking {code}",
+                "line_items[0][price_data][product_data][name]": f"Safar Express bus booking {code}",
                 "line_items[0][price_data][unit_amount]": str(int(booking["total_price_pkr"]) * 100),
                 "line_items[0][quantity]": "1",
                 "metadata[booking_code]": code,

@@ -1,1 +1,1 @@
-"""CLI scripts for SafarAI."""
+"""CLI scripts for Safar Express."""

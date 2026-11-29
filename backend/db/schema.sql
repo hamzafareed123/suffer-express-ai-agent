@@ -1,4 +1,4 @@
--- SafarAI Phase 1 schema
+-- Safar Express Phase 1 schema
 -- Single-company system: NO companies table. Identity comes from env settings.
 
 CREATE TABLE cities (

@@ -125,11 +125,14 @@ def test_chat_endpoint_uses_agent_result(client: TestClient, monkeypatch):
         "reply": f"Searching from {message}",
         "awaiting_confirmation": False,
         "receipt_url": None,
+        "actions": [{"label": "View booking", "url": "http://localhost:3000/booking/SAF-TEST"}],
         "tool_calls": [{"name": "search_trips"}],
     })
     response = client.post("/api/chat", json={"session_id": "chat-test", "message": "Peshawar"})
     assert response.status_code == 200
     assert response.json()["reply"] == "Searching from Peshawar"
+    assert response.json()["actions"] == [{"label": "View booking", "url": "http://localhost:3000/booking/SAF-TEST"}]
+    assert "receipt_url" not in response.json()
     assert response.json()["tool_calls"] == [{"name": "search_trips"}]
 
 

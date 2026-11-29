@@ -14,12 +14,16 @@ from langgraph.types import interrupt
 
 from app.agent.llm import get_llm
 from app.agent.prompts import (
-    CANCELLED_TEXT,
-    HOLD_EXPIRED_TEXT,
     build_cancellation_confirmation_text,
+    build_booking_actions,
+    build_agent_error_text,
     build_confirmation_text,
+    build_hold_cancelled_text,
+    build_hold_expired_text,
     build_success_text,
     build_system_prompt,
+    detect_language,
+    detect_latest_language,
     now_karachi,
 )
 from app.agent.tools import (
@@ -37,10 +41,10 @@ logger = logging.getLogger(__name__)
 
 YES_WORDS = {
     "yes", "y", "ok", "okay", "confirm", "haan", "han", "ji", "ji haan",
-    "theek hai", "done", "kar do", "book kar do",
+    "theek hai", "done", "kar do", "book kar do", "ہاں", "جی ہاں",
 }
 NO_WORDS = {
-    "no", "n", "cancel", "nahi", "nahin", "na", "mat karo", "rehne do",
+    "no", "n", "cancel", "nahi", "nahin", "na", "mat karo", "rehne do", "نہیں",
 }
 PAYMENT_QUESTION_MARKERS = (
     "pay", "payment", "online", "cash", "card", "paisa", "paise", "paisy",
@@ -53,6 +57,8 @@ class BookingState(TypedDict):
     session_id: str
     pending: dict | None
     receipt_url: str | None
+    actions: list[dict] | None
+    reply_language: str | None
 
 
 def extract_text(content) -> str:
@@ -107,6 +113,28 @@ def is_payment_question(text: str) -> bool:
     return any(marker in normalized for marker in PAYMENT_QUESTION_MARKERS)
 
 
+def localize_refund_policy(policy: str, language: str) -> str:
+    """Translate the authoritative policy for confirmation while preserving its terms."""
+    if language == "english":
+        return policy
+    language_name = "Urdu script" if language == "urdu_script" else "Roman Urdu"
+    response = get_llm().invoke(
+        [
+            SystemMessage(
+                content=(
+                    f"Translate the policy faithfully into {language_name}. Return only the translation. "
+                    "Preserve all numbers, percentages, time limits, and conditions. Do not add or omit policy terms."
+                )
+            ),
+            HumanMessage(content=policy),
+        ]
+    )
+    translated = extract_text(response.content).strip()
+    if not translated:
+        raise ValueError("Could not translate the refund policy; cancellation was not started.")
+    return translated
+
+
 def build_graph(checkpointer=None):
     """Compile the booking agent graph."""
     llm = get_llm()
@@ -115,7 +143,10 @@ def build_graph(checkpointer=None):
     info_tools_by_name = {tool.name: tool for tool in INFO_TOOLS}
 
     def answer_confirmation_question(state: BookingState, question: str) -> str:
-        prompt = build_system_prompt(now=now_karachi(), company=settings.COMPANY_NAME)
+        prompt = build_system_prompt(
+            now=now_karachi(), company=settings.COMPANY_NAME,
+            language=detect_language(question, fallback=state.get("reply_language") or "english") or "english",
+        )
         prompt += (
             "\nThe user has an active booking confirmation pending. They asked a question instead of "
             "confirming or cancelling. Answer only that question using information tools, do not "
@@ -155,10 +186,20 @@ def build_graph(checkpointer=None):
                     )
                 )
 
+        language = detect_language(question)
+        if language == "urdu_script":
+            return "میں اس سوال کا جواب دے سکتا ہوں۔ آپ کی بکنگ ابھی تصدیق کے انتظار میں ہے۔"
+        if language == "roman_urdu":
+            return "Main is sawal ka jawab de sakta hoon. Aap ki booking abhi tasdeeq ke intezar mein hai."
         return "I can help answer that. Your booking is still waiting for confirmation."
 
     def agent_node(state: BookingState):
-        prompt = build_system_prompt(now=now_karachi(), company=settings.COMPANY_NAME)
+        latest_user_message = next(
+            (message for message in reversed(state["messages"]) if isinstance(message, HumanMessage)),
+            HumanMessage(content=""),
+        )
+        language = state.get("reply_language") or detect_latest_language(state["messages"])
+        prompt = build_system_prompt(now=now_karachi(), company=settings.COMPANY_NAME, language=language)
         sys = SystemMessage(content=prompt)
         # Retry transient failures lightly
         last_err = None
@@ -172,7 +213,7 @@ def build_graph(checkpointer=None):
         return {
             "messages": [
                 AIMessage(
-                    content="Sorry, I am having trouble reaching the booking assistant right now. Please try again in a moment."
+                    content=build_agent_error_text(language)
                 )
             ]
         }
@@ -192,6 +233,11 @@ def build_graph(checkpointer=None):
         last = state["messages"][-1]
         call = next(c for c in last.tool_calls if c["name"] == "cancel_booking")
         code = str(call.get("args", {}).get("booking_code") or "").strip()
+        latest_user_message = next(
+            (message for message in reversed(state["messages"]) if isinstance(message, HumanMessage)),
+            HumanMessage(content=""),
+        )
+        language = state.get("reply_language") or detect_latest_language(state["messages"])
 
         try:
             existing = booking.get_booking(code)
@@ -199,6 +245,7 @@ def build_graph(checkpointer=None):
             if not isinstance(policy, dict) or not policy.get("content"):
                 detail = policy if isinstance(policy, str) else "Refund policy is unavailable."
                 raise ValueError(f"Cannot start cancellation without the refund policy: {detail}")
+            localized_policy = localize_refund_policy(str(policy["content"]), language)
         except Exception as exc:
             return {
                 "messages": [
@@ -210,12 +257,11 @@ def build_graph(checkpointer=None):
             result = {"booking_code": existing["booking_code"], "status": "cancelled", "already_cancelled": True}
             return {"messages": [ToolMessage(content=json.dumps(result), tool_call_id=call["id"])]}
 
-        latest_user_message = next(
-            (message for message in reversed(state["messages"]) if isinstance(message, HumanMessage)),
-            HumanMessage(content=""),
-        )
         summary = build_cancellation_confirmation_text(
-            existing, str(policy["content"]), extract_text(latest_user_message.content)
+            existing,
+            localized_policy,
+            extract_text(latest_user_message.content),
+            language=language,
         )
         # Keep interrupt outside exception handlers; LangGraph uses an internal exception to pause execution.
         answer = interrupt({"type": "confirm_cancellation", "summary": summary})
@@ -241,7 +287,12 @@ def build_graph(checkpointer=None):
             result = cancel_booking_tool.invoke({"booking_code": code, "confirmed": True})
         content = json.dumps(result, ensure_ascii=False, default=str)
 
-        return {"messages": [ToolMessage(content=content, tool_call_id=call["id"])]}
+        return {
+            "messages": [ToolMessage(content=content, tool_call_id=call["id"])],
+            "reply_language": detect_language(
+                str(answer), fallback=state.get("reply_language") or detect_latest_language(state["messages"])
+            ),
+        }
 
     def prepare_booking_node(state: BookingState):
         last = state["messages"][-1]
@@ -272,12 +323,21 @@ def build_graph(checkpointer=None):
             }
 
         trip = catalog.get_trip(int(a["trip_id"]))
-        summary = build_confirmation_text(trip, held, a)
+        latest_user_message = next(
+            (message for message in reversed(state["messages"]) if isinstance(message, HumanMessage)),
+            HumanMessage(content=""),
+        )
+        language = detect_latest_language(state["messages"])
+        summary = build_confirmation_text(trip, held, a, language)
         pending = {
             "trip_id": int(a["trip_id"]),
             "seat_numbers": [int(s) for s in held["seats"]],
             "passenger_name": a.get("passenger_name") or "",
             "passenger_phone": a.get("passenger_phone") or "",
+            "trip": trip,
+            "held": {"seats": list(held["seats"]), "total_price_pkr": held["total_price_pkr"]},
+            "args": dict(a),
+            "language": language,
             "summary": summary,
         }
         return {
@@ -299,18 +359,20 @@ def build_graph(checkpointer=None):
             {"type": "confirm_booking", "summary": state["pending"]["summary"]}
         )
         decision = classify_confirmation(str(answer))
+        p = state["pending"]
         # Answer questions without releasing the hold or changing the pending booking.
         while decision == "unclear":
             response = answer_confirmation_question(state, str(answer))
+            language = detect_language(str(answer), fallback=p["language"])
+            summary = build_confirmation_text(p["trip"], p["held"], p["args"], language)
             answer = interrupt(
                 {
                     "type": "confirm_booking",
-                    "summary": f"{response}\n\n{state['pending']['summary']}\nPlease reply yes or no.",
+                    "summary": f"{response}\n\n{summary}",
                 }
             )
             decision = classify_confirmation(str(answer))
 
-        p = state["pending"]
         if decision == "yes":
             try:
                 phone = p.get("passenger_phone") or state["session_id"]
@@ -324,22 +386,24 @@ def build_graph(checkpointer=None):
                     p["passenger_name"],
                     phone,
                 )
-                text = build_success_text(b)
+                language = detect_language(str(answer), fallback=p["language"])
+                text = build_success_text(b, language)
                 return {
                     "pending": None,
                     "receipt_url": b.get("receipt_url"),
+                    "actions": build_booking_actions(b),
                     "messages": [AIMessage(content=text)],
                 }
             except (HoldExpiredError, SeatUnavailableError):
                 return {
                     "pending": None,
-                    "messages": [AIMessage(content=HOLD_EXPIRED_TEXT)],
+                    "messages": [AIMessage(content=build_hold_expired_text(detect_language(str(answer), fallback=p["language"])))],
                 }
 
         booking.release_seats(p["trip_id"], p["seat_numbers"], state["session_id"])
         return {
             "pending": None,
-            "messages": [AIMessage(content=CANCELLED_TEXT)],
+            "messages": [AIMessage(content=build_hold_cancelled_text(detect_language(str(answer), fallback=p["language"])))],
         }
 
     g = StateGraph(BookingState)

@@ -18,6 +18,6 @@ def chat(body: ChatRequest):
     return ChatResponse(
         reply=result.get("reply", ""),
         awaiting_confirmation=bool(result.get("awaiting_confirmation")),
-        receipt_url=result.get("receipt_url"),
+        actions=result.get("actions") or [],
         tool_calls=result.get("tool_calls") or [],
     )

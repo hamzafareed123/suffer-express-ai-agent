@@ -21,7 +21,7 @@ logging.basicConfig(
     level=logging.INFO,
     format='{"level":"%(levelname)s","msg":"%(message)s","logger":"%(name)s"}',
 )
-logger = logging.getLogger("safarai")
+logger = logging.getLogger("safar_express")
 
 
 @asynccontextmanager
@@ -50,7 +50,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="SafarAI API",
+    title="Safar Express API",
     description="Personal AI booking agent for a single Pakistan bus company (Phase 1)",
     version="0.1.0",
     lifespan=lifespan,

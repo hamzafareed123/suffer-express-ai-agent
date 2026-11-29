@@ -32,7 +32,7 @@ def generate_receipt_pdf(booking: dict) -> bytes:
         c.drawString(14 * mm, y, text)
         y -= gap
 
-    line("SafarAI Bus Ticket Receipt", size=14, bold=True, gap=8 * mm)
+    line("Safar Express Bus Ticket Receipt", size=14, bold=True, gap=8 * mm)
     line(f"Company: {booking.get('company_name', settings.COMPANY_NAME)}", size=10)
     line(f"Booking code: {booking['booking_code']}", size=16, bold=True, gap=8 * mm)
 

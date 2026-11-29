@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import json
+import re
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -11,6 +13,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app.agent.graph import build_graph, extract_text
+from app.agent.prompts import detect_latest_language
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -80,17 +83,45 @@ def _collect_tool_calls(messages: list) -> list[dict[str, Any]]:
     return collected[-8:]
 
 
+def _collect_actions(messages: list) -> list[dict[str, str]]:
+    """Return action buttons included in booking lookup tool results."""
+    call_names = {
+        call.get("id"): call.get("name")
+        for message in messages
+        for call in (getattr(message, "tool_calls", None) or [])
+    }
+    for message in reversed(messages):
+        if not isinstance(message, ToolMessage) or call_names.get(message.tool_call_id) not in {
+            "get_booking", "get_booking_status"
+        }:
+            continue
+        try:
+            payload = json.loads(extract_text(message.content))
+        except (TypeError, ValueError):
+            continue
+        actions = payload.get("actions") if isinstance(payload, dict) else None
+        if isinstance(actions, list):
+            return [
+                {"label": str(action["label"]), "url": str(action["url"])}
+                for action in actions
+                if isinstance(action, dict) and action.get("label") and action.get("url")
+            ]
+    return []
+
+
 def run_turn(session_id: str, text: str) -> dict:
     """
     Process one user message for a session.
 
-    Returns {reply, awaiting_confirmation, receipt_url, tool_calls}.
+    Returns {reply, awaiting_confirmation, actions, tool_calls}.
     """
     graph = get_graph()
     config = {"configurable": {"thread_id": session_id}}
 
     state = graph.get_state(config)
     is_interrupted = bool(getattr(state, "next", None))
+    previous_messages = (getattr(state, "values", None) or {}).get("messages", [])
+    previous_message_count = len(previous_messages)
 
     if is_interrupted:
         result = graph.invoke(Command(resume=text), config)
@@ -101,6 +132,8 @@ def run_turn(session_id: str, text: str) -> dict:
                 "session_id": session_id,
                 "pending": None,
                 "receipt_url": None,
+                "actions": None,
+                "reply_language": detect_latest_language([*previous_messages, HumanMessage(content=text)]),
             },
             config,
         )
@@ -111,13 +144,14 @@ def run_turn(session_id: str, text: str) -> dict:
         payload = interrupts[0].value if hasattr(interrupts[0], "value") else interrupts[0]
         summary = payload.get("summary") if isinstance(payload, dict) else str(payload)
         return {
-            "reply": summary,
+            "reply": _hide_urls(summary),
             "awaiting_confirmation": True,
-            "receipt_url": None,
+            "actions": [],
             "tool_calls": [],
         }
 
     messages = result.get("messages") or []
+    turn_messages = messages[previous_message_count:]
     reply = ""
     for m in reversed(messages):
         if isinstance(m, AIMessage) and not getattr(m, "tool_calls", None):
@@ -132,10 +166,16 @@ def run_turn(session_id: str, text: str) -> dict:
 
     if not reply:
         reply = "How can I help you with your bus booking?"
+    reply = _hide_urls(reply)
 
     return {
         "reply": reply,
         "awaiting_confirmation": False,
-        "receipt_url": result.get("receipt_url"),
-        "tool_calls": _collect_tool_calls(messages),
+        "actions": result.get("actions") or _collect_actions(turn_messages),
+        "tool_calls": _collect_tool_calls(turn_messages),
     }
+
+
+def _hide_urls(text: str) -> str:
+    """Keep link URLs in action data only, never in assistant message text."""
+    return re.sub(r"https?://\S+", "", text).replace("\n\n\n", "\n\n").strip()

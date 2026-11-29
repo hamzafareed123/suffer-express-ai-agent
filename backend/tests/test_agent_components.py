@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta
+import json
 from zoneinfo import ZoneInfo
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.agent import graph, llm, tools
-from app.agent.prompts import build_success_text, build_system_prompt
+from app.agent.actions import booking_actions, display_payment_status
+from app.agent.prompts import (
+    build_confirmation_text,
+    build_success_text,
+    build_system_prompt,
+    detect_language,
+    detect_latest_language,
+)
+from app.agent.runner import _collect_actions
 from app.config import settings
 from app.db import get_conn
 
@@ -52,7 +61,10 @@ def _seed_trip_for_agent_confirmation():
 
 @pytest.mark.parametrize(
     ("text", "expected"),
-    [("yes", "yes"), ("haan", "yes"), ("no", "no"), ("nahin", "no"), ("maybe", "unclear")],
+    [
+        ("yes", "yes"), ("haan", "yes"), ("ہاں", "yes"),
+        ("no", "no"), ("nahin", "no"), ("نہیں", "no"), ("maybe", "unclear"),
+    ],
 )
 def test_confirmation_classifier_handles_english_and_roman_urdu(text, expected):
     assert graph.classify_confirmation(text) == expected
@@ -121,7 +133,7 @@ def test_confirmation_question_uses_payment_tool_and_keeps_seats_held(monkeypatc
     assert booking_count == 0
 
     completed = assistant.invoke(Command(resume="yes"), config)
-    assert "Booking confirmed!" in completed["messages"][-1].content
+    assert "Your booking is confirmed" in completed["messages"][-1].content
     with get_conn() as conn:
         seat_status = conn.execute("SELECT status FROM seats WHERE trip_id = %s AND seat_number = 2", (trip_id,)).fetchone()["status"]
         booking_count = conn.execute("SELECT COUNT(*) AS n FROM bookings").fetchone()["n"]
@@ -147,6 +159,9 @@ def test_payment_prompt_lists_test_checkout_and_terminal_without_requesting_card
     assert "get_booking_status" in prompt
     assert "get_company_info('refund')" in prompt
     assert "explicit confirmation step" in prompt
+    assert "Never mix languages" in prompt
+    assert "Ask for a name every time" in prompt
+    assert "Call it only once per booking" in prompt
 
 
 def test_get_booking_tool_exposes_payment_status(monkeypatch):
@@ -164,16 +179,32 @@ def test_get_booking_tool_exposes_payment_status(monkeypatch):
             "seat_numbers": [4],
             "total_price_pkr": 2400,
             "passenger_name": "Test Passenger",
-            "receipt_url": None,
+            "receipt_url": "https://example.test/receipt.pdf",
+            "online_payment_available": True,
         },
     )
 
     result = tools.get_booking.invoke({"booking_code": "SAF-TEST1"})
-    assert result["payment_status"] == "pending"
+    assert result["payment_status"] == "unpaid"
     assert result["payment_provider"] == "stripe_test"
+    assert [action["label"] for action in result["actions"]] == ["Download receipt", "View booking", "Pay online"]
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("pending", "unpaid"),
+        ("pay_at_terminal", "pay at terminal"),
+        ("paid", "paid"),
+        ("failed", "failed"),
+    ],
+)
+def test_payment_status_tool_labels_are_truthful(source, expected):
+    assert display_payment_status(source) == expected
 
 
 def test_get_booking_status_tool_returns_booking_and_payment_status(monkeypatch):
+    monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "https://safar.example")
     monkeypatch.setattr(
         tools.booking,
         "get_booking",
@@ -196,7 +227,43 @@ def test_get_booking_status_tool_returns_booking_and_payment_status(monkeypatch)
         "from_city": "Islamabad",
         "to_city": "Lahore",
         "seat_numbers": [2, 3],
+        "receipt_url": None,
+        "online_payment_available": False,
+        "actions": [{"label": "View booking", "url": "https://safar.example/booking/SAF-TEST2"}],
     }
+
+
+def test_chat_runner_returns_booking_actions_from_lookup_tool(monkeypatch):
+    monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "http://localhost:3000")
+    monkeypatch.setattr(tools.booking, "get_booking", lambda _code: {
+        "booking_code": "SAF-TEST4",
+        "status": "confirmed",
+        "payment_status": "pending",
+        "payment_provider": None,
+        "from_city": "Lahore",
+        "to_city": "Islamabad",
+        "departure_local": "Tomorrow 9:00 AM",
+        "seat_numbers": [4],
+        "total_price_pkr": 2400,
+        "passenger_name": "Test Passenger",
+        "receipt_url": None,
+        "online_payment_available": True,
+    })
+    actions = [
+        {"label": "View booking", "url": "http://localhost:3000/booking/SAF-TEST4"},
+        {"label": "Pay online", "url": "http://localhost:3000/booking/SAF-TEST4"},
+    ]
+    ai_message = AIMessage(content="", tool_calls=[{
+            "name": "get_booking",
+            "args": {"booking_code": "SAF-TEST4"},
+            "id": "lookup-4",
+            "type": "tool_call",
+        }])
+    messages = [
+        ai_message,
+        ToolMessage(content=json.dumps({"actions": actions}), tool_call_id="lookup-4"),
+    ]
+    assert _collect_actions(messages) == actions
 
 
 def test_cancel_booking_tool_requires_confirmation(monkeypatch):
@@ -276,16 +343,60 @@ def test_agent_cancellation_requires_confirmation_and_reads_refund_policy(monkey
     assert cancellation_calls == (["SAF-CANCEL1"] if should_cancel else [])
 
 
-def test_success_message_includes_frontend_booking_page_link(monkeypatch):
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Please book a seat", "english"),
+        ("Meri booking confirm kar do", "roman_urdu"),
+        ("میری بکنگ کر دیں", "urdu_script"),
+    ],
+)
+def test_detect_language_uses_latest_message(message, expected):
+    assert detect_language(message) == expected
+
+
+def test_name_only_latest_message_uses_last_detectable_language():
+    assert detect_latest_language([
+        HumanMessage(content="Meri booking kal ke liye kar dein"),
+        HumanMessage(content="Hamza Fareed"),
+    ]) == "roman_urdu"
+
+
+def test_confirmation_and_success_messages_match_selected_language_and_contain_no_urls(monkeypatch):
     monkeypatch.setattr(settings, "FRONTEND_BASE_URL", "https://safar.example/")
-    result = build_success_text({
+    trip = {
+        "from_city": "Islamabad",
+        "to_city": "Lahore",
+        "departure_local": "Tomorrow 9:00 AM",
+        "bus_type": "Business",
+    }
+    held = {"seats": [2, 3], "total_price_pkr": 4800}
+    args = {"passenger_name": "Hamza Fareed"}
+    booking_data = {
         "booking_code": "SAF-TEST1",
         "seat_numbers": [2, 3],
         "total_price_pkr": 4800,
         "receipt_url": "http://localhost:8000/receipts/SAF-TEST1.pdf",
-    })
-    assert "Booking page: https://safar.example/booking/SAF-TEST1" in result
-    assert "Receipt: http://localhost:8000/receipts/SAF-TEST1.pdf" in result
+        "payment_status": "pay_at_terminal",
+        "online_payment_available": True,
+    }
+    english = build_confirmation_text(trip, held, args, "english")
+    roman = build_confirmation_text(trip, held, args, "roman_urdu")
+    urdu = build_confirmation_text(trip, held, args, "urdu_script")
+    assert "Please confirm" in english and "Hamza Fareed" in english
+    assert "Tasdeeq" in roman and "Hamza Fareed" in roman
+    assert "تصدیق" in urdu and "Hamza Fareed" in urdu
+
+    for language in ("english", "roman_urdu", "urdu_script"):
+        success = build_success_text(booking_data, language)
+        assert "SAF-TEST1" in success
+        assert "http" not in success
+    assert "Your booking is confirmed" in build_success_text(booking_data, "english")
+    assert "tasdeeq ho gayi" in build_success_text(booking_data, "roman_urdu")
+    assert "تصدیق" in build_success_text(booking_data, "urdu_script")
+    assert [action["label"] for action in booking_actions(booking_data)] == [
+        "Download receipt", "View booking", "Pay online"
+    ]
 
 
 def test_llm_factory_configures_ai_studio_without_network(monkeypatch):

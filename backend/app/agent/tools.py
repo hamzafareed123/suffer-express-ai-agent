@@ -6,6 +6,7 @@ from typing import Optional
 
 from langchain_core.tools import tool
 
+from app.agent.actions import booking_actions, display_payment_status
 from app.errors import DomainError
 from app.services import booking, catalog, company
 
@@ -107,7 +108,8 @@ def propose_booking(
     passenger_phone: str = "",
 ) -> str:
     """
-    Propose a booking after collecting trip, seats and passenger name.
+    Propose a booking after collecting trip, seats and the passenger name for this booking.
+    Ask for a fresh name every booking; reuse a prior passenger name only when asked explicitly.
     Call this tool ALONE (never with other tools). The system holds seats
     and asks the user to confirm. Do not say the booking is confirmed yourself.
     """
@@ -117,14 +119,14 @@ def propose_booking(
 
 @tool
 def get_booking(booking_code: str) -> dict | str:
-    """Look up a booking by code, including payment status (paid, pending, or pay at terminal)."""
+    """Look up a booking and return its payment status exactly as unpaid, pay at terminal, paid, or failed."""
     try:
         b = booking.get_booking(booking_code)
         return _ok(
             {
                 "booking_code": b["booking_code"],
                 "status": b["status"],
-                "payment_status": b["payment_status"],
+                "payment_status": display_payment_status(b["payment_status"]),
                 "payment_provider": b.get("payment_provider"),
                 "from_city": b["from_city"],
                 "to_city": b["to_city"],
@@ -133,6 +135,8 @@ def get_booking(booking_code: str) -> dict | str:
                 "total_price_pkr": b["total_price_pkr"],
                 "passenger_name": b["passenger_name"],
                 "receipt_url": b.get("receipt_url"),
+                "online_payment_available": b.get("online_payment_available", False),
+                "actions": booking_actions(b),
             }
         )
     except Exception as e:
@@ -148,11 +152,14 @@ def get_booking_status(booking_code: str) -> dict | str:
             {
                 "booking_code": b["booking_code"],
                 "status": b["status"],
-                "payment_status": b["payment_status"],
+                "payment_status": display_payment_status(b["payment_status"]),
                 "departure_local": b["departure_local"],
                 "from_city": b["from_city"],
                 "to_city": b["to_city"],
                 "seat_numbers": b["seat_numbers"],
+                "receipt_url": b.get("receipt_url"),
+                "online_payment_available": b.get("online_payment_available", False),
+                "actions": booking_actions(b),
             }
         )
     except Exception as e:

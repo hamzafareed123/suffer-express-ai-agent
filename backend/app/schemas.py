@@ -41,7 +41,7 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     reply: str
     awaiting_confirmation: bool = False
-    receipt_url: str | None = None
+    actions: list[dict[str, str]] = Field(default_factory=list)
     tool_calls: list[dict[str, Any]] = Field(default_factory=list)
 
 

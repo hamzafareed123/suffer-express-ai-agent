@@ -14,7 +14,7 @@ def main():
     try:
         print("Initialising agent...")
         init_agent()
-        print(f"SafarAI chat (session={session_id}). Type quit to exit.\n")
+        print(f"Safar Express chat (session={session_id}). Type quit to exit.\n")
 
         while True:
             try:
