@@ -375,9 +375,14 @@ def build_graph(checkpointer=None):
 
         if decision == "yes":
             try:
-                phone = p.get("passenger_phone") or state["session_id"]
-                # Session ids are UUIDs — if not a phone, use a demo phone
-                if not str(phone).startswith("+92") and not str(phone).startswith("03"):
+                raw_phone = p.get("passenger_phone") or ""
+                if not raw_phone and str(state["session_id"]).startswith("wa:"):
+                    raw_phone = str(state["session_id"])[3:]
+                phone = raw_phone or state["session_id"]
+                # Session ids are UUIDs or wa:+... — normalize or fall back to demo phone
+                if str(phone).startswith("923") and len(str(phone)) == 12:
+                    phone = f"+{phone}"
+                if not str(phone).startswith("+923") and not str(phone).startswith("03"):
                     phone = "03001234567"
                 b = booking.confirm_booking(
                     p["trip_id"],

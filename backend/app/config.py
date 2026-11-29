@@ -37,6 +37,13 @@ class Settings(BaseSettings):
     COMPANY_WHATSAPP: str = "+923000000000"
     COMPANY_EMAIL: str = "support@example.com"
 
+    WHATSAPP_VERIFY_TOKEN: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_GRAPH_API_VERSION: str = "v21.0"
+    TWILIO_AUTH_TOKEN: str = ""
+
     SMTP_HOST: str = "smtp-relay.brevo.com"
     SMTP_PORT: int = 587
     SMTP_USERNAME: str = ""
@@ -102,6 +109,14 @@ class Settings(BaseSettings):
         if self.PAYMENT_PROVIDER == "safepay" and self.safepay_is_configured:
             return "safepay"
         return None
+
+    @property
+    def whatsapp_cloud_configured(self) -> bool:
+        return bool(self.WHATSAPP_ACCESS_TOKEN and self.WHATSAPP_PHONE_NUMBER_ID)
+
+    @property
+    def company_whatsapp_digits(self) -> str:
+        return "".join(ch for ch in self.COMPANY_WHATSAPP if ch.isdigit())
 
 
 @lru_cache
