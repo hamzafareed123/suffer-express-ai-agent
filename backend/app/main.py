@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import admin, bookings, chat, internal, payments as payment_api, public
+from app.api import admin, bookings, chat, internal, payments as payment_api, public, whatsapp as whatsapp_api
 from app.config import settings
 from app.db import check_db, close_pool, open_pool
 from app.errors import DomainError, HoldExpiredError, NotFoundError, SeatUnavailableError, ValidationError
@@ -94,6 +94,7 @@ app.include_router(payment_api.router)
 app.include_router(admin.router)
 app.include_router(chat.router)
 app.include_router(internal.router)
+app.include_router(whatsapp_api.router)
 
 receipts_dir = Path(settings.RECEIPTS_DIR)
 receipts_dir.mkdir(parents=True, exist_ok=True)
