@@ -68,12 +68,21 @@ Track every feature added to the system. Update this file after each completed b
 | # | Feature | Status | Notes / Files |
 |---|---------|--------|---------------|
 | 5.1 | pytest — catalog, booking, concurrency, API | ✅ Done | Full backend pytest suite: 33 passed, including catalog, booking, concurrency, payments, admin, chat contract, and internal auth. |
-| 5.2 | Backend Dockerfile (PORT env for Cloud Run) | 🚧 In progress | `backend/Dockerfile` honors `PORT` and Compose config validates; image build/container health remain unverified because Docker Engine is inaccessible. |
+| 5.2 | Backend + frontend Dockerfiles (Cloud Run) | 🚧 In progress | Both Docker images build. The standalone frontend returned HTTP 200 with a custom `PORT`; backend database/socket startup and deployed Cloud Run health remain unverified. |
 | 5.3 | README (setup + Phase 2 plan) | ✅ Done | Root README includes setup and Phase 2 notes; backend/frontend checks pass. |
+| 5.4 | Google Cloud deployment runbook | ✅ Prepared | `docs/DEPLOY.md` documents Cloud SQL, schema/seed jobs, Secret Manager, Cloud Run services, and environment variables. No cloud resources were created. |
 
 ---
 
 ## Changelog
+
+### 2026-11-29 — Google Cloud deployment preparation
+- Updated the backend container to default to Cloud Run's port 8080 while honoring the injected `PORT`; added a standalone Next.js frontend container with `NEXT_PUBLIC_API_URL` and WhatsApp build arguments. Added Docker ignore files to keep local environments and secrets out of build contexts.
+- Added a guarded `scripts.bootstrap_db` command to apply the baseline schema and migrations only to a fresh database. Added tests for ordered initialization and refusing an existing schema.
+- Added `docs/DEPLOY.md` with PowerShell `gcloud` commands for a small Cloud SQL PostgreSQL instance, Cloud Run jobs/services, Artifact Registry, Secret Manager, Unix-socket `DATABASE_URL`, and a full service environment-variable inventory.
+- The seed script truncates existing application data and must only be run once against a fresh database. Cloud Run receipt files are ephemeral; durable storage is still required before relying on persistent receipt links.
+- Both Docker image builds passed; the frontend standalone container returned HTTP 200 when started with `PORT=18080`. Backend startup against Cloud SQL and deployed service health remain unverified.
+- No Google Cloud provisioning or deployment was performed.
 
 ### 2026-11-28 — Repository audit
 - Reconciled tracker statuses with the current source tree. Present code is marked in progress until runtime verification succeeds; absent frontend routes remain pending.

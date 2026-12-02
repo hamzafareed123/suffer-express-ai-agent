@@ -62,13 +62,11 @@ def client():
     # Disable agent startup side effects for TestClient
     from contextlib import asynccontextmanager
     from fastapi import FastAPI
-    from app.api import admin, bookings, public, internal, chat, payments
+    from app.api import admin, bookings, public, internal, chat, payments, receipts
     from app.errors import DomainError, HoldExpiredError, NotFoundError, SeatUnavailableError, ValidationError
     from fastapi.responses import JSONResponse
     from fastapi import Request
     from pathlib import Path
-    from fastapi.staticfiles import StaticFiles
-
     app = FastAPI()
 
     @app.exception_handler(DomainError)
@@ -90,8 +88,8 @@ def client():
     app.include_router(internal.router)
     app.include_router(chat.router)
     app.include_router(payments.router)
+    app.include_router(receipts.router)
     Path(settings.RECEIPTS_DIR).mkdir(parents=True, exist_ok=True)
-    app.mount("/receipts", StaticFiles(directory=settings.RECEIPTS_DIR), name="receipts")
 
     with TestClient(app) as c:
         c.trip_id = tid  # type: ignore[attr-defined]
@@ -195,10 +193,14 @@ def test_full_booking_flow(client: TestClient):
     assert got.status_code == 200
     assert got.json()["passenger_name"] == "Test User"
 
-    # Receipt may be generated; if URL present, download PDF
-    url = conf.json().get("receipt_url")
-    if url:
-        path = url.split("/receipts/")[-1]
-        pdf = client.get(f"/receipts/{path}")
-        assert pdf.status_code == 200
-        assert "pdf" in pdf.headers.get("content-type", "").lower()
+    url = conf.json()["receipt_url"]
+    filename = url.rsplit("/", 1)[-1]
+    from pathlib import Path
+
+    (Path(settings.RECEIPTS_DIR) / filename).unlink()
+
+    pdf = client.get(f"/receipts/{filename}")
+    assert pdf.status_code == 200
+    assert "pdf" in pdf.headers.get("content-type", "").lower()
+    assert pdf.content.startswith(b"%PDF")
+    assert pdf.headers["cache-control"] == "private, no-store"
