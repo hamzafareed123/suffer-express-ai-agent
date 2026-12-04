@@ -1,7 +1,6 @@
-# Safar Express — Phase 1
+# Safar Express
 
-Personal AI booking agent for **one** intercity bus company in Pakistan.  
-Phase 1 runs fully on your laptop: Postgres (Docker), FastAPI + LangGraph (Gemini), Next.js website.
+Safar Express is a bus booking demo built to make it easier for people in Pakistan to find a trip and choose a seat. The website includes an AI assistant that can answer questions and guide passengers through booking.
 
 > Demo data only. Company name, terminals, prices and policies are fictional placeholders.  
 > Replace `COMPANY_NAME` in `.env` and reseed before any real use.
@@ -49,11 +48,11 @@ pytest -q
 
 See [IMPLEMENTATION.md](./IMPLEMENTATION.md) for every feature added to the system.
 
-## Deployment
+## Live demo and deployment
 
-For the Vercel frontend and Render backend/PostgreSQL setup, follow
-[docs/DEPLOY-VERCEL-RENDER.md](./docs/DEPLOY-VERCEL-RENDER.md). The existing
-Google Cloud deployment guide is [docs/DEPLOY.md](./docs/DEPLOY.md).
+The website is live at [safar-express on Vercel](https://frontend-nine-ochre-86.vercel.app/). It currently uses sample trip and seat data, so it is a demo rather than a live bus operator service.
+
+The frontend is hosted on Vercel, and the backend and database run on Render. For setup details, see the [Vercel and Render deployment guide](./docs/DEPLOY-VERCEL-RENDER.md). The [Google Cloud deployment guide](./docs/DEPLOY.md) is also available.
 
 ## Admin access
 
