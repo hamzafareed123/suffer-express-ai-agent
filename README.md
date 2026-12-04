@@ -49,6 +49,12 @@ pytest -q
 
 See [IMPLEMENTATION.md](./IMPLEMENTATION.md) for every feature added to the system.
 
+## Deployment
+
+For the Vercel frontend and Render backend/PostgreSQL setup, follow
+[docs/DEPLOY-VERCEL-RENDER.md](./docs/DEPLOY-VERCEL-RENDER.md). The existing
+Google Cloud deployment guide is [docs/DEPLOY.md](./docs/DEPLOY.md).
+
 ## Admin access
 
 The admin dashboard is separate from customer pages at `/admin/login`. It stays disabled until you configure credentials in `backend/.env`:
